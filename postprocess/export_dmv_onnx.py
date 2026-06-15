@@ -17,6 +17,8 @@ class DualMobileViTWrapper(nn.Module):
 
 
 def main(args):
+    device = torch.device(args.device)
+
     os.makedirs(args.output_dir, exist_ok=True)
     onnx_path = os.path.join(args.output_dir, args.filename)
 
@@ -27,11 +29,11 @@ def main(args):
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
     model.load_state_dict(ckpt["model"])
 
-    model.eval().cuda()
+    model.eval().to(device)
 
-    wrapped_model = DualMobileViTWrapper(model).eval().cuda()
+    wrapped_model = DualMobileViTWrapper(model).eval().to(device)
 
-    dummy = torch.randn(1, 3, 224, 224).cuda()
+    dummy = torch.randn(1, 3, 224, 224).to(device)
 
     torch.onnx.export(
         wrapped_model,
@@ -73,6 +75,11 @@ if __name__ == "__main__":
         "--filename",
         default="dmv.onnx",
         help="ONNX filename",
+    )
+    parser.add_argument(
+        "--device",
+        default="cpu",
+        help="Device to use",
     )
     args = parser.parse_args()
 

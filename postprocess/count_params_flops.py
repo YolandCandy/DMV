@@ -3,10 +3,10 @@ import yaml
 from models import get_model
 from thop import profile, clever_format
 
-cfg = yaml.safe_load(open("configs/default_joint_config.yaml", "r"))
+cfg = yaml.safe_load(open("configs/joint_config.yaml", "r"))
 model_cfg = cfg["model"]
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+device = torch.device("cpu")
 
 model = get_model(model_cfg["model_name"], model_cfg)
 model = model.to(device)

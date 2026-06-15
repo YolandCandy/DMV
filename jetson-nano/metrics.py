@@ -280,11 +280,13 @@ def compute_identification_metrics(
         axis=1,
     )[:, :max_k]
 
-    top_scores = np.take_along_axis(sim_mat, top_indices_unsorted, axis=1)
+    rows = np.arange(sim_mat.shape[0])[:, None]
+    top_scores = sim_mat[rows, top_indices_unsorted]
 
     # Sort only the selected top max_k candidates.
     order = np.argsort(-top_scores, axis=1)
-    top_indices = np.take_along_axis(top_indices_unsorted, order, axis=1)
+    rows = np.arange(top_indices_unsorted.shape[0])[:, None]
+    top_indices = top_indices_unsorted[rows, order]
 
     pred_labels = gallery_labels[top_indices]
     matches = pred_labels == probe_labels[:, None]
