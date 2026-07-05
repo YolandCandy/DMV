@@ -28,7 +28,7 @@ class MLPHead(nn.Module):
 class DualMobileViT(nn.Module):
     def __init__(
         self,
-        model_name="mobilevit_s.cvnets_in1k",
+        model_name="mobilevitv2_100.cvnets_in1k",
         pretrained=True,
         shared_stages=3,
         branch_a_num_classes=128,

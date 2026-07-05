@@ -26,7 +26,7 @@ training:
 model:
   model_name: "mobilevitv2_100.cvnets_in1k"
   pretrained: true
-  shared_stages: 3
+  shared_stages: 2
   branch_a_num_classes: 256
   branch_b_num_classes: 1
   head_hidden_dim: 256

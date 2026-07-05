@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hệ thống nhận diện vân tay và phát hiện giả mạo</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="app-header">
+            <div class="logo-section">
+                <div class="logo-icon">🛡️</div>
+                <div>
+                    <h1>Hệ thống nhận diện vân tay và phát hiện giả mạo</h1>
+                </div>
+            </div>
+            <div class="status-section">
+                <div class="status-pill" id="status-model">
+                    <span class="status-dot pulsing"></span>
+                    <span class="status-text">Mô hình: Đang kết nối...</span>
+                </div>
+                <div class="status-pill" id="status-device">
+                    <span class="status-icon">⚡</span>
+                    <span class="status-text">Thiết bị: ---</span>
+                </div>
+                <div class="status-pill gallery-pill" id="status-gallery">
+                    <span class="status-icon">👥</span>
+                    <span class="status-text">Kho mẫu: 0 ID</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Navigation Tabs -->
+        <nav class="tab-nav">
+            <button class="tab-btn active" data-tab="tab-auth">
+                <span class="tab-icon">🔐</span>
+                <span class="tab-label">Xác thực 1-1</span>
+            </button>
+            <button class="tab-btn" data-tab="tab-ident">
+                <span class="tab-icon">🔍</span>
+                <span class="tab-label">Nhận dạng 1-N</span>
+            </button>
+            <button class="tab-btn" data-tab="tab-spoof">
+                <span class="tab-icon">🛡️</span>
+                <span class="tab-label">Phát hiện giả mạo</span>
+            </button>
+        </nav>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            
+            <!-- ========================================== -->
+            <!-- TAB 1: XÁC THỰC 1-1 -->
+            <!-- ========================================== -->
+            <section id="tab-auth" class="tab-pane active">
+                <div class="pane-header">
+                    <h2>Xác thực vân tay (So sánh 1 - 1)</h2>
+                    <p>So sánh hai mẫu vân tay để xác định xem có thuộc về cùng một người hay không.</p>
+                </div>
+
+                <div class="control-bar">
+                    <div class="input-group-inline">
+                        <label for="auth-threshold">Ngưỡng quyết định tương đồng (từ 0.00 đến 1.00):</label>
+                        <div class="number-input-row">
+                            <input type="number" id="auth-threshold" min="0.00" max="1.00" step="0.01" value="0.50" class="threshold-input">
+                            <span class="slider-hint">(Nếu độ tương đồng &ge; ngưỡng này thì kết quả sẽ là KHỚP VÂN TAY (CHẤP NHẬN))</span>
+                        </div>
+                    </div>
+                    <button class="action-btn primary-btn" id="btn-verify-match">
+                        <span>⚡ Kiểm tra khớp vân tay</span>
+                    </button>
+                </div>
+
+                <div class="dual-grid">
+                    <!-- Card A: Probe -->
+                    <div class="biometric-card" id="card-probe">
+                        <div class="card-header">
+                            <h3>Mẫu kiểm tra</h3>
+                            <span class="badge badge-neutral" id="badge-probe-liveness">Thật/Giả mạo: ---</span>
+                        </div>
+                        <div class="dropzone" id="dropzone-probe">
+                            <div class="preview-area" id="preview-probe">
+                                <div class="placeholder-icon">👆</div>
+                                <p>Kéo thả ảnh vân tay vào đây</p>
+                                <span>hoặc nhấn nút chọn ảnh từ máy</span>
+                            </div>
+                            <input type="file" id="file-probe" accept="image/*" class="hidden-input">
+                        </div>
+                        <div class="card-actions">
+                            <button class="btn-secondary full-width" onclick="document.getElementById('file-probe').click()">📂 Chọn ảnh từ máy</button>
+                        </div>
+                        <div class="selected-info" id="info-probe">Chưa chọn ảnh nào</div>
+                    </div>
+
+                    <!-- Match Indicator Middle -->
+                    <div class="match-connector">
+                        <div class="connector-circle" id="auth-match-indicator">
+                            <span>VS</span>
+                        </div>
+                    </div>
+
+                    <!-- Card B: Reference -->
+                    <div class="biometric-card" id="card-ref">
+                        <div class="card-header">
+                            <h3>Mẫu gốc</h3>
+                            <span class="badge badge-neutral" id="badge-ref-liveness">Thật/Giả mạo: ---</span>
+                        </div>
+                        <div class="dropzone" id="dropzone-ref">
+                            <div class="preview-area" id="preview-ref">
+                                <div class="placeholder-icon">🪪</div>
+                                <p>Kéo thả ảnh vân tay vào đây</p>
+                                <span>hoặc nhấn nút chọn ảnh từ máy</span>
+                            </div>
+                            <input type="file" id="file-ref" accept="image/*" class="hidden-input">
+                        </div>
+                        <div class="card-actions">
+                            <button class="btn-secondary full-width" onclick="document.getElementById('file-ref').click()">📂 Chọn ảnh từ máy</button>
+                        </div>
+                        <div class="selected-info" id="info-ref">Chưa chọn ảnh nào</div>
+                    </div>
+                </div>
+
+                <!-- Auth Results Panel -->
+                <div class="results-panel hidden" id="auth-results-panel">
+                    <div class="result-banner" id="auth-banner">
+                        <div class="banner-icon" id="auth-banner-icon">✓</div>
+                        <div class="banner-text">
+                            <h3 id="auth-verdict-text">KHỚP VÂN TAY (CHẤP NHẬN)</h3>
+                            <p id="auth-verdict-sub">Hai mẫu vân tay có độ tương đồng cao.</p>
+                        </div>
+                        <div class="banner-score">
+                            <span class="score-label">Độ tương đồng Cosine</span>
+                            <span class="score-number" id="auth-similarity-val">0.0000</span>
+                        </div>
+                    </div>
+                    <div class="meter-container">
+                        <div class="meter-bar-bg">
+                            <div class="meter-bar-fill" id="auth-similarity-bar" style="width: 0%"></div>
+                            <div class="threshold-marker" id="auth-threshold-marker" style="left: 50%"></div>
+                        </div>
+                        <div class="meter-labels">
+                            <span>0.0</span>
+                            <span>Ngưỡng</span>
+                            <span>1.0</span>
+                        </div>
+                    </div>
+                    <div class="stats-footer">
+                        <span>⏱️ Thời gian xử lý: <strong id="auth-time-val">0 ms</strong></span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================== -->
+            <!-- TAB 2: NHẬN DẠNG 1-N -->
+            <!-- ========================================== -->
+            <section id="tab-ident" class="tab-pane">
+                <div class="pane-header">
+                    <h2>Nhận dạng vân tay trong danh sách (Tìm kiếm 1 - N)</h2>
+                    <p>Tìm kiếm mẫu vân tay kiểm tra trong kho dữ liệu đã đăng ký để tìm ra người có độ khớp cao nhất.</p>
+                </div>
+
+                <!-- Gallery Enrollment Management -->
+                <div class="gallery-management-box">
+                    <div class="gallery-mgmt-header">
+                        <h3>👥 Quản lý kho vân tay mẫu (Gallery)</h3>
+                        <span class="gallery-count-badge clickable-badge" id="ident-gallery-count" onclick="openGalleryListModal()" title="Nhấn để xem danh sách">0 ID đã thêm</span>
+                    </div>
+                    <div class="gallery-controls-grid">
+                        <div class="enroll-folder-group">
+                            <label>Thêm hàng loạt ảnh từ máy tính của bạn:</label>
+                            <div class="folder-input-row">
+                                <button class="action-btn secondary-btn" onclick="document.getElementById('folder-upload-input').click()">
+                                    <span>📂 Thêm cả thư mục từ máy</span>
+                                </button>
+                                <button class="action-btn secondary-btn" onclick="document.getElementById('files-upload-input').click()">
+                                    <span>🖼️ Thêm nhiều ảnh từ máy</span>
+                                </button>
+                                <input type="file" id="folder-upload-input" webkitdirectory directory multiple accept="image/*" class="hidden-input">
+                                <input type="file" id="files-upload-input" multiple accept="image/*" class="hidden-input">
+                            </div>
+                        </div>
+                        <div class="enroll-custom-group">
+                            <label>Thêm ID mới:</label>
+                            <div class="custom-buttons-row">
+                                <button class="action-btn accent-btn" onclick="openAddIdModal()">
+                                    <span>➕ Thêm 1 ID</span>
+                                </button>
+                                <button class="action-btn secondary-btn" onclick="openGalleryListModal()">
+                                    <span>📋 Xem danh sách</span>
+                                </button>
+                                <button class="action-btn danger-btn" id="btn-clear-gallery">
+                                    <span>🗑️ Xóa danh sách</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Search Grid -->
+                <div class="ident-grid">
+                    <!-- Left: Search Probe Input -->
+                    <div class="biometric-card ident-probe-card">
+                        <div class="card-header">
+                            <h3>Vân tay cần tìm kiếm</h3>
+                            <span class="badge badge-neutral" id="badge-ident-liveness">Thật/Giả mạo: ---</span>
+                        </div>
+                        <div class="dropzone" id="dropzone-ident">
+                            <div class="preview-area" id="preview-ident">
+                                <div class="placeholder-icon">🔎</div>
+                                <p>Kéo thả ảnh vân tay cần tra cứu</p>
+                                <span>hoặc nhấn nút chọn ảnh từ máy</span>
+                            </div>
+                            <input type="file" id="file-ident" accept="image/*" class="hidden-input">
+                        </div>
+                        <div class="card-actions">
+                            <button class="btn-secondary full-width" onclick="document.getElementById('file-ident').click()">📂 Chọn ảnh từ máy</button>
+                        </div>
+                        <div class="selected-info" id="info-ident">Chưa chọn ảnh nào</div>
+
+                        <div class="ident-search-controls">
+                            <div class="input-group-inline">
+                                <label for="ident-topk">Số kết quả hiển thị tối đa (Top-K):</label>
+                                <input type="number" id="ident-topk" min="1" max="50" step="1" value="5" class="threshold-input">
+                            </div>
+                            <button class="action-btn primary-btn full-width" id="btn-search-gallery">
+                                <span>🔍 Tìm kiếm trong kho dữ liệu</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Right: Leaderboard / Top Matches -->
+                    <div class="leaderboard-panel">
+                        <div class="leaderboard-header">
+                            <h3>🏆 Kết quả tìm kiếm phù hợp nhất</h3>
+                            <span id="ident-time-val" class="time-badge">⏱️ --- ms</span>
+                        </div>
+                        <div class="leaderboard-list" id="ident-results-list">
+                            <div class="empty-state">
+                                <div class="empty-icon">📊</div>
+                                <p>Hãy chọn ảnh vân tay bên trái và nhấn nút Tìm kiếm.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================== -->
+            <!-- TAB 3: PHÁT HIỆN GIẢ MẠO -->
+            <!-- ========================================== -->
+            <section id="tab-spoof" class="tab-pane">
+                <div class="pane-header">
+                    <h2>Phát hiện vân tay giả mạo</h2>
+                    <p>Phân biệt vân tay thật với vân tay giả mạo (silicone, gel, in giấy...).</p>
+                </div>
+
+                <div class="control-bar">
+                    <div class="input-group-inline">
+                        <label for="spoof-threshold">Ngưỡng cảnh báo giả mạo (từ 0.01 đến 0.99):</label>
+                        <div class="number-input-row">
+                            <input type="number" id="spoof-threshold" min="0.01" max="0.99" step="0.01" value="0.50" class="threshold-input">
+                            <span class="slider-hint">(Nếu xác suất giả mạo &ge; ngưỡng này thì kết quả sẽ là GIẢ MẠO)</span>
+                        </div>
+                    </div>
+                    <button class="action-btn primary-btn" id="btn-detect-spoof">
+                        <span>🛡️ Phân tích thật/giả mạo vân tay</span>
+                    </button>
+                </div>
+
+                <div class="spoof-grid">
+                    <!-- Left: Input Image -->
+                    <div class="biometric-card">
+                        <div class="card-header">
+                            <h3>Mẫu vân tay kiểm tra</h3>
+                        </div>
+                        <div class="dropzone" id="dropzone-spoof">
+                            <div class="preview-area" id="preview-spoof">
+                                <div class="placeholder-icon">🔬</div>
+                                <p>Kéo thả ảnh vân tay vào đây</p>
+                                <span>hoặc nhấn nút chọn ảnh từ máy</span>
+                            </div>
+                            <input type="file" id="file-spoof" accept="image/*" class="hidden-input">
+                        </div>
+                        <div class="card-actions">
+                            <button class="btn-secondary full-width" onclick="document.getElementById('file-spoof').click()">📂 Chọn ảnh từ máy</button>
+                        </div>
+                        <div class="selected-info" id="info-spoof">Chưa chọn ảnh nào</div>
+                    </div>
+
+                    <!-- Right: Liveness Scanner Dashboard -->
+                    <div class="liveness-dashboard">
+                        <div class="scanner-header">
+                            <h3>Báo cáo phân tích giả mạo</h3>
+                            <span id="spoof-time-val" class="time-badge">⏱️ --- ms</span>
+                        </div>
+
+                        <!-- Big Verdict Card -->
+                        <div class="verdict-box neutral" id="spoof-verdict-box">
+                            <div class="verdict-icon" id="spoof-verdict-icon">🛡️</div>
+                            <div class="verdict-details">
+                                <span class="verdict-label">Kết luận phân tích</span>
+                                <h2 id="spoof-verdict-text">CHỜ KIỂM TRA</h2>
+                                <p id="spoof-verdict-desc">Vui lòng chọn mẫu vân tay bên trái để thực hiện phân tích thật/giả mạo.</p>
+                            </div>
+                        </div>
+
+                        <!-- Confidence Gauges -->
+                        <div class="gauges-container">
+                            <div class="gauge-card live-gauge">
+                                <span class="gauge-title">Vân tay thật</span>
+                                <div class="gauge-value" id="val-live-prob">---</div>
+                                <div class="progress-bar-bg">
+                                    <div class="progress-bar-fill live-fill" id="bar-live-prob" style="width: 0%"></div>
+                                </div>
+                            </div>
+                            <div class="gauge-card spoof-gauge">
+                                <span class="gauge-title">Giả mạo</span>
+                                <div class="gauge-value" id="val-spoof-prob">---</div>
+                                <div class="progress-bar-bg">
+                                    <div class="progress-bar-fill spoof-fill" id="bar-spoof-prob" style="width: 0%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- MODAL: THÊM 1 ID MỚI VÀO KHO (1-N) -->
+    <!-- ========================================== -->
+    <div class="modal-overlay hidden" id="modal-add-id">
+        <div class="modal-window small-modal">
+            <div class="modal-header">
+                <h3>➕ Thêm vân tay mới vào danh sách</h3>
+                <button class="modal-close" onclick="closeAddIdModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Mẫu vân tay tham chiếu:</label>
+                    <div class="dropzone mini-dropzone" id="dropzone-enroll">
+                        <div class="preview-area" id="preview-enroll">
+                            <div class="placeholder-icon">📂</div>
+                            <p>Nhấn hoặc kéo thả ảnh vào đây</p>
+                        </div>
+                        <input type="file" id="file-enroll" accept="image/*" class="hidden-input">
+                    </div>
+                    <div class="mini-actions">
+                        <button class="btn-secondary full-width" onclick="document.getElementById('file-enroll').click()">📂 Chọn ảnh từ máy</button>
+                    </div>
+                    <div class="selected-info" id="info-enroll">Chưa chọn ảnh nào</div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn-secondary" onclick="closeAddIdModal()">Hủy</button>
+                    <button class="action-btn primary-btn" id="btn-submit-enroll">
+                        <span>✓ Thêm vào danh sách</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Gallery List Modal -->
+    <div class="modal-overlay hidden" id="modal-gallery-list">
+        <div class="modal-window">
+            <div class="modal-header">
+                <h3>📋 Danh sách vân tay mẫu trong Gallery (<span id="gallery-list-total">0</span> ID)</h3>
+                <button class="modal-close" onclick="closeGalleryListModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="gallery-list-grid" id="gallery-list-content">
+                    <div class="empty-gallery-hint">Đang tải danh sách...</div>
+                </div>
+                <div class="modal-footer">
+                    <button class="action-btn danger-btn" id="btn-clear-from-modal">
+                        <span>🗑️ Xóa toàn bộ</span>
+                    </button>
+                    <button class="btn-secondary" onclick="closeGalleryListModal()">Đóng</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
