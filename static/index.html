@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20260708">
 </head>
 <body>
     <div class="app-container">
@@ -66,9 +66,9 @@
 
                 <div class="control-bar">
                     <div class="input-group-inline">
-                        <label for="auth-threshold">Ngưỡng quyết định tương đồng (từ 0.00 đến 1.00):</label>
+                        <label for="auth-threshold">Ngưỡng quyết định tương đồng (từ -1.00 đến 1.00):</label>
                         <div class="number-input-row">
-                            <input type="number" id="auth-threshold" min="0.00" max="1.00" step="0.01" value="0.50" class="threshold-input">
+                            <input type="number" id="auth-threshold" min="-1.0000" max="1.0000" step="0.0001" value="0.1639" class="threshold-input">
                             <span class="slider-hint">(Nếu độ tương đồng &ge; ngưỡng này thì kết quả sẽ là KHỚP VÂN TAY (CHẤP NHẬN))</span>
                         </div>
                     </div>
@@ -142,12 +142,12 @@
                     <div class="meter-container">
                         <div class="meter-bar-bg">
                             <div class="meter-bar-fill" id="auth-similarity-bar" style="width: 0%"></div>
-                            <div class="threshold-marker" id="auth-threshold-marker" style="left: 50%"></div>
+                            <div class="threshold-marker" id="auth-threshold-marker" style="left: 58.195%"></div>
                         </div>
                         <div class="meter-labels">
-                            <span>0.0</span>
+                            <span>-1.0000</span>
                             <span>Ngưỡng</span>
-                            <span>1.0</span>
+                            <span>1.0000</span>
                         </div>
                     </div>
                     <div class="stats-footer">
@@ -263,7 +263,7 @@
                     <div class="input-group-inline">
                         <label for="spoof-threshold">Ngưỡng cảnh báo giả mạo (từ 0.01 đến 0.99):</label>
                         <div class="number-input-row">
-                            <input type="number" id="spoof-threshold" min="0.01" max="0.99" step="0.01" value="0.50" class="threshold-input">
+                            <input type="number" id="spoof-threshold" min="0.0001" max="0.9999" step="0.0001" value="0.6172" class="threshold-input">
                             <span class="slider-hint">(Nếu xác suất giả mạo &ge; ngưỡng này thì kết quả sẽ là GIẢ MẠO)</span>
                         </div>
                     </div>
@@ -388,6 +388,6 @@
         </div>
     </div>
 
-    <script src="app.js"></script>
+    <script src="app.js?v=20260708"></script>
 </body>
 </html>

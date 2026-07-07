@@ -10,6 +10,11 @@ const state = {
         ident: null,
         spoof: null,
         enroll: null
+    },
+    lastLiveness: {
+        probe: null,
+        ref: null,
+        ident: null
     }
 };
 
@@ -52,8 +57,16 @@ function initThresholdInputs() {
             let val = parseFloat(authThresh.value);
             if (!isNaN(val)) {
                 const marker = document.getElementById('auth-threshold-marker');
-                if (marker) marker.style.left = `${Math.max(0, Math.min(100, val * 100))}%`;
+                if (marker) marker.style.left = `${Math.max(0, Math.min(100, ((val + 1.0) / 2.0) * 100))}%`;
             }
+        });
+    }
+    const spoofThresh = document.getElementById('spoof-threshold');
+    if (spoofThresh) {
+        spoofThresh.addEventListener('input', () => {
+            if (state.lastLiveness && state.lastLiveness.probe) updateLivenessBadge('probe', state.lastLiveness.probe);
+            if (state.lastLiveness && state.lastLiveness.ref) updateLivenessBadge('ref', state.lastLiveness.ref);
+            if (state.lastLiveness && state.lastLiveness.ident) updateLivenessBadge('ident', state.lastLiveness.ident);
         });
     }
 }
@@ -129,6 +142,7 @@ function renderPreview(target, imgSrc, title, subtitle) {
     if (badge) {
         badge.className = 'badge badge-neutral';
         badge.textContent = 'Thật/giả mạo: ---';
+        if (state.lastLiveness) state.lastLiveness[target] = null;
     }
 }
 
@@ -241,10 +255,13 @@ document.getElementById('btn-verify-match')?.addEventListener('click', async () 
     btn.disabled = true;
 
     try {
+        const spoofThreshEl = document.getElementById('spoof-threshold');
+        const spoofThresh = (spoofThreshEl && !isNaN(parseFloat(spoofThreshEl.value))) ? parseFloat(spoofThreshEl.value) : 0.6172;
         const formData = new FormData();
         formData.append('probe_file', probe.file);
         formData.append('ref_file', ref.file);
         formData.append('threshold', thresh);
+        formData.append('spoof_threshold', spoofThresh);
 
         const res = await fetch('/api/authenticate', {
             method: 'POST',
@@ -280,7 +297,7 @@ function displayAuthResults(data) {
     panel.classList.remove('hidden');
 
     const simDec = data.similarity.toFixed(4);
-    const simBarW = Math.max(0, Math.min(100, data.similarity * 100));
+    const simBarW = Math.max(0, Math.min(100, ((data.similarity + 1.0) / 2.0) * 100));
     simVal.textContent = simDec;
     simBar.style.width = `${simBarW}%`;
     timeVal.textContent = `${data.inference_ms} ms`;
@@ -293,14 +310,14 @@ function displayAuthResults(data) {
         banner.classList.remove('rejected');
         icon.textContent = '✓';
         verdictText.textContent = 'KHỚP VÂN TAY (CHẤP NHẬN)';
-        verdictSub.textContent = `Độ tin cậy cao (Tương đồng ${simDec} ≥ Ngưỡng ${Number(data.threshold).toFixed(2)}).`;
+        verdictSub.textContent = `Độ tin cậy cao (Tương đồng ${simDec} ≥ Ngưỡng ${Number(data.threshold).toFixed(4)}).`;
         matchInd.className = 'connector-circle verified';
         matchInd.innerHTML = `<span>KHỚP</span>`;
     } else {
         banner.classList.add('rejected');
         icon.textContent = '✕';
         verdictText.textContent = 'KHÔNG KHỚP (TỪ CHỐI)';
-        verdictSub.textContent = `Độ tương đồng thấp (Tương đồng ${simDec} < Ngưỡng ${Number(data.threshold).toFixed(2)}).`;
+        verdictSub.textContent = `Độ tương đồng thấp (Tương đồng ${simDec} < Ngưỡng ${Number(data.threshold).toFixed(4)}).`;
         matchInd.className = 'connector-circle rejected';
         matchInd.innerHTML = `<span>KHÁC</span>`;
     }
@@ -310,9 +327,15 @@ function displayAuthResults(data) {
 
 function updateLivenessBadge(target, liveData) {
     const badge = document.getElementById(`badge-${target}-liveness`);
-    if (!badge) return;
+    if (!badge || !liveData) return;
 
-    if (liveData.verdict === 'LIVE') {
+    if (state.lastLiveness) state.lastLiveness[target] = liveData;
+
+    const spoofThreshEl = document.getElementById('spoof-threshold');
+    const spoofThresh = (spoofThreshEl && !isNaN(parseFloat(spoofThreshEl.value))) ? parseFloat(spoofThreshEl.value) : 0.6172;
+    const isSpoof = liveData.spoof_prob >= spoofThresh;
+
+    if (!isSpoof) {
         badge.className = 'badge badge-live';
         badge.textContent = `🟢 Vân tay thật (${liveData.live_prob.toFixed(4)})`;
     } else {
@@ -471,9 +494,12 @@ document.getElementById('btn-search-gallery')?.addEventListener('click', async (
     btn.disabled = true;
 
     try {
+        const spoofThreshEl = document.getElementById('spoof-threshold');
+        const spoofThresh = (spoofThreshEl && !isNaN(parseFloat(spoofThreshEl.value))) ? parseFloat(spoofThreshEl.value) : 0.6172;
         const formData = new FormData();
         formData.append('probe_file', identInput.file);
         formData.append('top_k', topk);
+        formData.append('spoof_threshold', spoofThresh);
 
         const res = await fetch('/api/identify', { method: 'POST', body: formData });
         if (!res.ok) {
@@ -507,7 +533,7 @@ function displayIdentResults(data) {
     container.innerHTML = data.top_matches.map((item, idx) => {
         const rank = idx + 1;
         const simDec = item.similarity.toFixed(4);
-        const simBarW = Math.max(0, Math.min(100, item.similarity * 100));
+        const simBarW = Math.max(0, Math.min(100, ((item.similarity + 1.0) / 2.0) * 100));
         const isUpload = !item.image_path || item.image_path.startsWith('upload_') || item.image_path === 'uploaded_image';
         const thumbHtml = isUpload
             ? `<div class="leaderboard-icon-box">👤</div>`
@@ -601,6 +627,6 @@ function displaySpoofResults(data) {
         box.classList.add('spoof');
         icon.textContent = '🔴';
         text.textContent = 'GIẢ MẠO (PHÁT HIỆN TẤN CÔNG)';
-        desc.textContent = `Phát hiện rủi ro giả mạo cao / vật liệu nhân tạo (${spoofDec} Giả mạo ≥ Ngưỡng ${Number(data.threshold).toFixed(2)}).`;
+        desc.textContent = `Phát hiện rủi ro giả mạo cao / vật liệu nhân tạo (${spoofDec} Giả mạo ≥ Ngưỡng ${Number(data.threshold).toFixed(4)}).`;
     }
 }

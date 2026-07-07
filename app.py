@@ -4,7 +4,7 @@ import json
 import time
 import io
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -279,7 +279,8 @@ async def authenticate(
     probe_path: Optional[str] = Form(None),
     ref_file: Optional[UploadFile] = File(None),
     ref_path: Optional[str] = Form(None),
-    threshold: float = Form(0.50, description="Similarity threshold for verification")
+    threshold: float = Form(0.1639, description="Similarity threshold for verification"),
+    spoof_threshold: float = Form(0.6172, description="Spoof probability threshold")
 ):
     if model is None:
         raise HTTPException(status_code=500, detail="Model not loaded.")
@@ -311,12 +312,12 @@ async def authenticate(
         "probe_liveness": {
             "spoof_prob": round(probe_spoof, 4),
             "live_prob": round(probe_live, 4),
-            "verdict": "LIVE" if probe_live >= 0.50 else "SPOOF"
+            "verdict": "SPOOF" if probe_spoof >= spoof_threshold else "LIVE"
         },
         "ref_liveness": {
             "spoof_prob": round(ref_spoof, 4),
             "live_prob": round(ref_live, 4),
-            "verdict": "LIVE" if ref_live >= 0.50 else "SPOOF"
+            "verdict": "SPOOF" if ref_spoof >= spoof_threshold else "LIVE"
         },
         "inference_ms": elapsed_ms
     }
@@ -484,7 +485,8 @@ async def enroll_image(
 async def identify(
     probe_file: Optional[UploadFile] = File(None),
     probe_path: Optional[str] = Form(None),
-    top_k: int = Form(5, description="Number of top matches to return")
+    top_k: int = Form(5, description="Number of top matches to return"),
+    spoof_threshold: float = Form(0.6172, description="Spoof probability threshold")
 ):
     """1-to-N identification matching probe against enrolled gallery."""
     if model is None:
@@ -521,7 +523,7 @@ async def identify(
         "probe_liveness": {
             "spoof_prob": round(probe_spoof, 4),
             "live_prob": round(probe_live, 4),
-            "verdict": "LIVE" if probe_live >= 0.50 else "SPOOF"
+            "verdict": "SPOOF" if probe_spoof >= spoof_threshold else "LIVE"
         }
     }
 
@@ -533,7 +535,7 @@ async def identify(
 async def detect_spoof(
     image_file: Optional[UploadFile] = File(None),
     image_path: Optional[str] = Form(None),
-    threshold: float = Form(0.50, description="Spoof probability threshold (>= threshold is classified as Spoof)")
+    threshold: float = Form(0.6172, description="Spoof probability threshold (>= threshold is classified as Spoof)")
 ):
     if model is None:
         raise HTTPException(status_code=500, detail="Model not loaded.")
@@ -563,6 +565,16 @@ async def detect_spoof(
         "raw_logit": round(raw_logit, 4),
         "inference_ms": elapsed_ms
     }
+
+# Disable caching for static files during development
+@app.middleware("http")
+async def add_no_cache_header(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.endswith((".html", ".js", ".css")) or request.url.path == "/":
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
 
 # Serve static frontend
 os.makedirs("static", exist_ok=True)
