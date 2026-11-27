@@ -10,3 +10,4 @@ pad_config.yaml
 recog_config.yaml
 *.pth
 CrossMatch-LivDet2015/
+data_smoke_fixture/

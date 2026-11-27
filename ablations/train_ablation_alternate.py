@@ -1,0 +1,651 @@
+import argparse
+import csv
+import itertools
+import json
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import torch
+import torch.distributed as dist
+import torch.nn as nn
+import torch.nn.functional as F
+import yaml
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
+from tqdm import tqdm
+
+try:
+    import wandb
+except ImportError:
+    wandb = None
+
+# Ensure DMV parent directory is in python path
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from data import (
+    AuthenticationEvaluationDataset,
+    PADDataset,
+    RecogTrainingDataset,
+    UniqueFingerprintDataset,
+)
+from losses import ArcFaceLoss
+from metrics import compute_authentication_metrics, compute_pad_metrics
+from models import get_model
+from schedulers import get_scheduler
+from transforms import get_transforms
+
+
+# ---------------------------------------------------------------------------
+# Utilities & Logging
+# ---------------------------------------------------------------------------
+
+
+def setup_ddp() -> tuple[int, int]:
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    if torch.cuda.is_available():
+        torch.cuda.set_device(local_rank)
+    if "LOCAL_RANK" in os.environ and dist.is_available():
+        backend = "nccl" if torch.cuda.is_available() else "gloo"
+        dist.init_process_group(backend=backend)
+        world_size = dist.get_world_size()
+    else:
+        world_size = 1
+    return local_rank, world_size
+
+
+def cleanup_ddp() -> None:
+    if dist.is_available() and dist.is_initialized():
+        dist.destroy_process_group()
+
+
+def is_main() -> bool:
+    return not dist.is_available() or not dist.is_initialized() or dist.get_rank() == 0
+
+
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def load_config(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def _unwrap(module):
+    return module.module if isinstance(module, DDP) else module
+
+
+class LocalMetricsLogger:
+    """Logs training metrics to JSONL and CSV files directly on disk."""
+
+    def __init__(self, output_dir: str):
+        self.output_dir = output_dir
+        os.makedirs(output_dir, exist_ok=True)
+        self.jsonl_path = os.path.join(output_dir, "training_log.jsonl")
+        self.csv_path = os.path.join(output_dir, "metrics.csv")
+        self.csv_initialized = os.path.exists(self.csv_path)
+
+    def log(self, metrics: dict) -> None:
+        with open(self.jsonl_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(metrics) + "\n")
+
+        fieldnames = list(metrics.keys())
+        with open(self.csv_path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            if not self.csv_initialized:
+                writer.writeheader()
+                self.csv_initialized = True
+            writer.writerow(metrics)
+
+
+def save_best(
+    ckpt_dir: str,
+    best_name: str,
+    epoch: int,
+    model: nn.Module,
+    avg_ace_eer: float,
+) -> None:
+    os.makedirs(ckpt_dir, exist_ok=True)
+    path = os.path.join(ckpt_dir, best_name)
+    torch.save(
+        {
+            "epoch": epoch,
+            "model": _unwrap(model).state_dict(),
+            "avg_ace_eer": avg_ace_eer,
+        },
+        path,
+    )
+    tqdm.write(f"  [best model] avg(ACE,EER)={avg_ace_eer:.2%} saved -> {path}")
+
+    if wandb is not None and wandb.run is not None:
+        try:
+            artifact = wandb.Artifact(
+                name="best-model-exp3-alternate",
+                type="model",
+                metadata={"epoch": epoch, "avg_ace_eer": avg_ace_eer},
+            )
+            artifact.add_file(path)
+            wandb.log_artifact(artifact)
+            wandb.run.summary["best_val_avg_ace_eer"] = avg_ace_eer
+            wandb.run.summary["best_val_avg_ace_eer_epoch"] = epoch
+        except Exception:
+            pass
+
+
+def get_optimizer(opt_name: str, parameters: list, opt_cfg: dict):
+    if opt_name == "adam":
+        return torch.optim.Adam(
+            parameters, lr=opt_cfg["lr"], weight_decay=opt_cfg["weight_decay"]
+        )
+    raise ValueError(f"Unknown optimizer: {opt_name}")
+
+
+# ---------------------------------------------------------------------------
+# Evaluation Helpers
+# ---------------------------------------------------------------------------
+
+
+@torch.no_grad()
+def get_embeddings(
+    model: nn.Module,
+    val_unique_loader: DataLoader,
+    device: torch.device,
+    epoch: int,
+) -> torch.Tensor:
+    model.eval()
+    embed_dim = _unwrap(model).branch_a_head.out_features
+    n_unique_images = len(val_unique_loader.dataset)
+
+    local_embeddings = torch.zeros((n_unique_images, embed_dim), device=device)
+    mask = torch.zeros(n_unique_images, device=device, dtype=torch.bool)
+
+    pbar = tqdm(
+        val_unique_loader,
+        desc=f"Epoch {epoch:03d} [recog extract]",
+        leave=False,
+        unit="batch",
+        disable=not is_main(),
+    )
+
+    for idxs, imgs in pbar:
+        imgs = imgs.to(device, non_blocking=True)
+        with torch.autocast(device_type=device.type):
+            embs, _ = model(imgs, branch="a")
+        embs = F.normalize(embs, dim=1).float()
+        local_embeddings[idxs] = embs
+        mask[idxs] = True
+
+    counts = torch.zeros(n_unique_images, device=device)
+    counts[mask] = 1.0
+
+    if dist.is_available() and dist.is_initialized():
+        dist.all_reduce(local_embeddings, op=dist.ReduceOp.SUM)
+        dist.all_reduce(counts, op=dist.ReduceOp.SUM)
+
+    global_embeddings = local_embeddings / counts.clamp_min(1.0).unsqueeze(1)
+    return global_embeddings
+
+
+@torch.no_grad()
+def evaluate_recog(
+    val_loader: DataLoader,
+    global_embeddings: torch.Tensor,
+    device: torch.device,
+    epoch: int,
+) -> dict[str, float]:
+    all_scores, all_labels = [], []
+    pbar = tqdm(
+        val_loader,
+        desc=f"Epoch {epoch:03d} [recog eval]",
+        leave=False,
+        unit="batch",
+        disable=not is_main(),
+    )
+
+    for idx_a, idx_b, labels in pbar:
+        idx_a = idx_a.to(device, non_blocking=True)
+        idx_b = idx_b.to(device, non_blocking=True)
+        emb_a = global_embeddings[idx_a]
+        emb_b = global_embeddings[idx_b]
+        cos_sim = (emb_a * emb_b).sum(dim=1)
+        all_scores.append(cos_sim.float().cpu().numpy())
+        all_labels.append(labels.numpy())
+
+    return compute_authentication_metrics(
+        np.concatenate(all_scores), np.concatenate(all_labels)
+    )
+
+
+@torch.no_grad()
+def evaluate_pad(
+    model: nn.Module,
+    val_loader: DataLoader,
+    device: torch.device,
+    epoch: int,
+) -> dict[str, float]:
+    model.eval()
+    total_loss = 0.0
+    all_probs, all_labels = [], []
+
+    pbar = tqdm(
+        val_loader,
+        desc=f"Epoch {epoch:03d} [pad eval]",
+        leave=False,
+        unit="batch",
+        disable=not is_main(),
+    )
+
+    for images, labels in pbar:
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
+
+        with torch.autocast(device_type=device.type):
+            _, logits = model(images, branch="b")
+            loss = F.binary_cross_entropy_with_logits(logits.squeeze(1), labels.float())
+
+        total_loss += loss.item()
+        probs = torch.sigmoid(logits)
+        all_probs.append(probs.float().cpu().numpy())
+        all_labels.append(labels.cpu().numpy())
+
+    avg_loss = total_loss / max(1, len(val_loader))
+    all_probs = np.concatenate(all_probs)
+    all_labels = np.concatenate(all_labels)
+    metrics = compute_pad_metrics(all_probs, all_labels)
+    return {"loss": avg_loss, **metrics}
+
+
+# ---------------------------------------------------------------------------
+# Training with Alternate Batches
+# ---------------------------------------------------------------------------
+
+
+def train_one_epoch(
+    model: nn.Module,
+    arcface_loss: nn.Module,
+    recog_loader: DataLoader,
+    recog_sampler,
+    pad_loader: DataLoader,
+    pad_sampler,
+    optimizer: torch.optim.Optimizer,
+    scheduler,
+    scaler: torch.amp.GradScaler,
+    device: torch.device,
+    epoch: int,
+    steps_per_epoch: int,
+    recog_weight: float,
+    pad_weight: float,
+    sync_mode: str = "max_cycle",
+) -> dict[str, float]:
+    model.train()
+    arcface_loss.train()
+    if hasattr(recog_sampler, "set_epoch"):
+        recog_sampler.set_epoch(epoch)
+    if hasattr(pad_sampler, "set_epoch"):
+        pad_sampler.set_epoch(epoch)
+
+    total_loss = 0.0
+    total_recog_loss = 0.0
+    total_pad_loss = 0.0
+
+    all_params = list(model.parameters()) + list(arcface_loss.parameters())
+
+    if sync_mode == "max_cycle":
+        r_iter = (
+            itertools.cycle(recog_loader)
+            if len(recog_loader) < steps_per_epoch
+            else iter(recog_loader)
+        )
+        p_iter = (
+            itertools.cycle(pad_loader)
+            if len(pad_loader) < steps_per_epoch
+            else iter(pad_loader)
+        )
+        paired_iter = itertools.islice(zip(r_iter, p_iter), steps_per_epoch)
+    else:
+        paired_iter = zip(recog_loader, pad_loader)
+
+    pbar = tqdm(
+        paired_iter,
+        desc=f"[Exp 3 Alternate] Epoch {epoch:03d}",
+        total=steps_per_epoch,
+        leave=False,
+        unit="step",
+        disable=not is_main(),
+    )
+
+    for (recog_images, recog_labels), (pad_images, pad_labels) in pbar:
+        recog_images = recog_images.to(device, non_blocking=True)
+        recog_labels = recog_labels.to(device, non_blocking=True)
+        pad_images = pad_images.to(device, non_blocking=True)
+        pad_labels = pad_labels.to(device, non_blocking=True)
+
+        optimizer.zero_grad(set_to_none=True)
+
+        # ── Alternate Sub-step 1: Recognition batch forward & backward ──
+        with torch.autocast(device_type=device.type):
+            embs, _ = model(recog_images, branch="a")
+            recog_loss, _ = arcface_loss(embs, recog_labels)
+            weighted_recog_loss = recog_weight * recog_loss
+
+        scaler.scale(weighted_recog_loss).backward()
+
+        # ── Alternate Sub-step 2: PAD batch forward & backward (accumulate) ──
+        with torch.autocast(device_type=device.type):
+            _, logits = model(pad_images, branch="b")
+            pad_loss = F.binary_cross_entropy_with_logits(
+                logits.squeeze(1), pad_labels.float()
+            )
+            weighted_pad_loss = pad_weight * pad_loss
+
+        scaler.scale(weighted_pad_loss).backward()
+
+        # ── Optimizer step after accumulating both task gradients ──
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(all_params, max_norm=1.0)
+
+        old_scale = scaler.get_scale()
+        scaler.step(optimizer)
+        scaler.update()
+        new_scale = scaler.get_scale()
+        if new_scale >= old_scale:
+            scheduler.step()
+
+        combined_loss = weighted_recog_loss.item() + weighted_pad_loss.item()
+        total_loss += combined_loss
+        total_recog_loss += recog_loss.item()
+        total_pad_loss += pad_loss.item()
+
+        lr_val = scheduler.get_last_lr()[0]
+        pbar.set_postfix(
+            loss=f"{combined_loss:.4f}",
+            recog=f"{recog_loss.item():.4f}",
+            pad=f"{pad_loss.item():.4f}",
+            lr=f"{lr_val:.2e}",
+        )
+
+    return {
+        "train/loss": total_loss / max(1, steps_per_epoch),
+        "train/recog_loss": total_recog_loss / max(1, steps_per_epoch),
+        "train/pad_loss": total_pad_loss / max(1, steps_per_epoch),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Main Entry Point
+# ---------------------------------------------------------------------------
+
+
+def main(cfg: dict) -> None:
+    general_cfg = cfg["general"]
+    data_cfg = cfg["data"]
+    model_cfg = cfg["model"]
+    train_cfg = cfg["training"]
+    loss_cfg = cfg["loss"]
+    opt_cfg = cfg["optimizer"]
+    sched_cfg = cfg["scheduler"]
+    output_cfg = cfg["output"]
+    wandb_cfg = cfg.get("wandb", {})
+    eval_cfg = cfg["evaluation"]
+
+    local_rank, world_size = setup_ddp()
+    device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
+    set_seed(general_cfg["seed"] + local_rank)
+
+    logger = None
+    if is_main():
+        print(f"[Exp 3 - Alternate Batches] Device: {device} | World Size: {world_size}")
+        logger = LocalMetricsLogger(output_cfg["checkpoint_dir"])
+
+        if wandb is not None and wandb_cfg.get("api_key"):
+            wandb.login(key=wandb_cfg["api_key"])
+            wandb.init(project=wandb_cfg.get("project", "DMV-Exp3-Alternate"), config=cfg)
+
+    # Transforms & Datasets
+    transform = get_transforms(data_cfg["transform_name"])
+    recog_train_dataset = RecogTrainingDataset(
+        split_path=data_cfg["recog_split_path"], transform=transform["train"]
+    )
+    recog_val_dataset = AuthenticationEvaluationDataset(
+        split_path=data_cfg["recog_split_path"],
+        split="val",
+        n_genuine_impressions=data_cfg["n_genuine_impressions"],
+        n_impostor_impressions=data_cfg["n_impostor_impressions"],
+        impostor_mode=data_cfg["impostor_mode"],
+        n_impostor_subset=data_cfg.get("n_impostor_subset"),
+        seed=general_cfg["seed"],
+    )
+    unique_val_dataset = UniqueFingerprintDataset(
+        idx_to_path=recog_val_dataset.idx_to_path, transform=transform["test"]
+    )
+    pad_train_dataset = PADDataset(
+        split_path=data_cfg["pad_split_path"], split="train", transform=transform["train"]
+    )
+    pad_val_dataset = PADDataset(
+        split_path=data_cfg["pad_split_path"], split="val", transform=transform["test"]
+    )
+
+    # DataLoaders
+    global_r_bs = train_cfg["recog_batch_size"]
+    global_p_bs = train_cfg["pad_batch_size"]
+    local_r_bs = max(1, global_r_bs // world_size)
+    local_p_bs = max(1, global_p_bs // world_size)
+
+    ddp_active = dist.is_available() and dist.is_initialized()
+    if ddp_active:
+        recog_train_sampler = DistributedSampler(
+            recog_train_dataset, num_replicas=world_size, rank=local_rank, shuffle=True
+        )
+        pad_train_sampler = DistributedSampler(
+            pad_train_dataset, num_replicas=world_size, rank=local_rank, shuffle=True
+        )
+        unique_val_sampler = DistributedSampler(
+            unique_val_dataset, num_replicas=world_size, rank=local_rank, shuffle=False
+        )
+    else:
+        recog_train_sampler = None
+        pad_train_sampler = None
+        unique_val_sampler = None
+
+    recog_train_loader = DataLoader(
+        recog_train_dataset,
+        batch_size=local_r_bs,
+        sampler=recog_train_sampler,
+        shuffle=(recog_train_sampler is None),
+        num_workers=train_cfg["num_workers"],
+        pin_memory=train_cfg.get("pin_memory", True),
+    )
+    pad_train_loader = DataLoader(
+        pad_train_dataset,
+        batch_size=local_p_bs,
+        sampler=pad_train_sampler,
+        shuffle=(pad_train_sampler is None),
+        num_workers=train_cfg["num_workers"],
+        pin_memory=train_cfg.get("pin_memory", True),
+    )
+    recog_val_loader = DataLoader(
+        recog_val_dataset,
+        batch_size=eval_cfg["auth_batch_size"],
+        shuffle=False,
+        num_workers=train_cfg["num_workers"],
+    )
+    unique_val_loader = DataLoader(
+        unique_val_dataset,
+        batch_size=eval_cfg.get("recog_batch_size", local_r_bs),
+        sampler=unique_val_sampler,
+        shuffle=False,
+        num_workers=train_cfg["num_workers"],
+    )
+    pad_val_loader = DataLoader(
+        pad_val_dataset,
+        batch_size=eval_cfg.get("pad_batch_size", local_p_bs),
+        shuffle=False,
+        num_workers=train_cfg["num_workers"],
+    )
+
+    # Model
+    model = get_model(model_cfg["model_name"], model_cfg).to(device)
+    if ddp_active:
+        model = DDP(
+            model,
+            device_ids=[local_rank],
+            output_device=local_rank,
+            find_unused_parameters=True,
+        )
+
+    # Loss
+    n_ids = recog_train_dataset.n_ids
+    arcface_loss = ArcFaceLoss(
+        embed_dim=model_cfg["branch_a_num_classes"],
+        num_classes=n_ids,
+        margin=loss_cfg["margin"],
+        scale=loss_cfg["scale"],
+    ).to(device)
+    if ddp_active:
+        arcface_loss = DDP(arcface_loss, device_ids=[local_rank], output_device=local_rank)
+
+    # Optimizer, Scheduler, Scaler
+    all_params = list(model.parameters()) + list(arcface_loss.parameters())
+    optimizer = get_optimizer(opt_cfg["opt_name"], all_params, opt_cfg)
+
+    sync_mode = train_cfg.get("sync_mode", "max_cycle")
+    if sync_mode not in ("max_cycle", "min_zip"):
+        raise ValueError(f"Unsupported sync_mode: {sync_mode}. Use 'max_cycle' or 'min_zip'.")
+
+    if sync_mode == "max_cycle":
+        steps_per_epoch = max(len(recog_train_loader), len(pad_train_loader))
+    else:
+        steps_per_epoch = min(len(recog_train_loader), len(pad_train_loader))
+
+    scheduler = get_scheduler(
+        sched_name=sched_cfg["sched_name"],
+        optimizer=optimizer,
+        iters=max(1, steps_per_epoch),
+        epochs=train_cfg["epochs"],
+        sched_cfg=sched_cfg,
+    )
+    scaler = torch.amp.GradScaler(device.type, enabled=(device.type == "cuda"))
+
+    if is_main():
+        print(
+            f"[Exp 3] sync_mode={sync_mode} | recog_steps={len(recog_train_loader)}, "
+            f"pad_steps={len(pad_train_loader)} -> steps_per_epoch={steps_per_epoch}"
+        )
+
+    # Loop
+    best_avg_ace_eer = float("inf")
+    epoch_pbar = tqdm(
+        range(1, train_cfg["epochs"] + 1),
+        desc="Exp 3 Alternate Training",
+        unit="epoch",
+        disable=not is_main(),
+    )
+
+    for epoch in epoch_pbar:
+        start_t = time.time()
+        train_stats = train_one_epoch(
+            model,
+            arcface_loss,
+            recog_train_loader,
+            recog_train_sampler,
+            pad_train_loader,
+            pad_train_sampler,
+            optimizer,
+            scheduler,
+            scaler,
+            device,
+            epoch,
+            steps_per_epoch,
+            loss_cfg["recog_weight"],
+            loss_cfg["pad_weight"],
+            sync_mode=sync_mode,
+        )
+
+        if ddp_active:
+            dist.barrier()
+
+        global_embeddings = get_embeddings(
+            _unwrap(model), unique_val_loader, device, epoch
+        )
+
+        if is_main():
+            recog_metrics = evaluate_recog(
+                recog_val_loader, global_embeddings, device, epoch
+            )
+            pad_metrics = evaluate_pad(
+                _unwrap(model), pad_val_loader, device, epoch
+            )
+
+            eer = recog_metrics["eer"]
+            ace = pad_metrics["ace"]
+            avg_ace_eer = (ace + eer) / 2.0
+            elapsed = time.time() - start_t
+
+            log_entry = {
+                "epoch": epoch,
+                "train/loss": train_stats["train/loss"],
+                "train/recog_loss": train_stats["train/recog_loss"],
+                "train/pad_loss": train_stats["train/pad_loss"],
+                "val/eer": eer,
+                "val/eer_threshold": recog_metrics["eer_threshold"],
+                "val/ace": ace,
+                "val/apcer": pad_metrics["apcer"],
+                "val/bpcer": pad_metrics["bpcer"],
+                "val/pad_threshold": pad_metrics["threshold"],
+                "val/avg_ace_eer": avg_ace_eer,
+                "lr": scheduler.get_last_lr()[0],
+                "steps_per_epoch": steps_per_epoch,
+                "sync_mode": sync_mode,
+                "time_sec": round(elapsed, 2),
+            }
+
+            logger.log(log_entry)
+
+            if wandb is not None and wandb.run is not None:
+                wandb.log(log_entry)
+
+            tqdm.write(
+                f"[Exp 3] Ep {epoch:03d} | Loss: {train_stats['train/loss']:.4f} "
+                f"| val EER: {eer:.2%} | val ACE: {ace:.2%} | avg(ACE,EER): {avg_ace_eer:.2%}"
+            )
+
+            if avg_ace_eer < best_avg_ace_eer:
+                best_avg_ace_eer = avg_ace_eer
+                save_best(
+                    output_cfg["checkpoint_dir"],
+                    output_cfg["best_model_name"],
+                    epoch,
+                    model,
+                    avg_ace_eer,
+                )
+
+        if ddp_active:
+            dist.barrier()
+
+    if is_main():
+        print(f"[Exp 3 Complete] Best val avg(ACE, EER): {best_avg_ace_eer:.2%}")
+        if wandb is not None and wandb.run is not None:
+            wandb.finish()
+
+    cleanup_ddp()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Exp 3: Alternate Single-Task Batches")
+    parser.add_argument(
+        "--config",
+        type=str,
+        default="configs/ablations/exp3_alternate_batches.yaml",
+        help="Path to YAML config file",
+    )
+    args = parser.parse_args()
+    cfg = load_config(args.config)
+    main(cfg)

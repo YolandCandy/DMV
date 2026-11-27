@@ -32,6 +32,16 @@ def compute_authentication_metrics(
     scores: np.ndarray,
     labels: np.ndarray,
 ) -> dict:
+    if len(np.unique(labels)) < 2 or len(labels) == 0:
+        return {
+            "eer": 0.0,
+            "eer_threshold": 0.5,
+            "auc": 0.0,
+            "tar_at_far_0.1": 0.0,
+            "tar_at_far_0.01": 0.0,
+            "tar_at_far_0.001": 0.0,
+        }
+
     # ROC
     fmr, tar, thrs = roc_curve(labels, scores, pos_label=1)
     fnmr = 1.0 - tar
