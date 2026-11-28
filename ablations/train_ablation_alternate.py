@@ -398,6 +398,8 @@ def main(cfg: dict) -> None:
 
     local_rank, world_size = setup_ddp()
     device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        torch.backends.cudnn.benchmark = True
     set_seed(general_cfg["seed"] + local_rank)
 
     logger = None
@@ -455,40 +457,58 @@ def main(cfg: dict) -> None:
         pad_train_sampler = None
         unique_val_sampler = None
 
+    num_workers = train_cfg["num_workers"]
+    pin_memory = train_cfg.get("pin_memory", True)
+    drop_last = train_cfg.get("drop_last", False)
+    worker_kwargs = {}
+    if num_workers > 0:
+        worker_kwargs["persistent_workers"] = train_cfg.get("persistent_workers", True)
+        worker_kwargs["prefetch_factor"] = train_cfg.get("prefetch_factor", 2)
+
     recog_train_loader = DataLoader(
         recog_train_dataset,
         batch_size=local_r_bs,
         sampler=recog_train_sampler,
         shuffle=(recog_train_sampler is None),
-        num_workers=train_cfg["num_workers"],
-        pin_memory=train_cfg.get("pin_memory", True),
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        drop_last=drop_last,
+        **worker_kwargs,
     )
     pad_train_loader = DataLoader(
         pad_train_dataset,
         batch_size=local_p_bs,
         sampler=pad_train_sampler,
         shuffle=(pad_train_sampler is None),
-        num_workers=train_cfg["num_workers"],
-        pin_memory=train_cfg.get("pin_memory", True),
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        drop_last=drop_last,
+        **worker_kwargs,
     )
     recog_val_loader = DataLoader(
         recog_val_dataset,
         batch_size=eval_cfg["auth_batch_size"],
         shuffle=False,
-        num_workers=train_cfg["num_workers"],
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        **worker_kwargs,
     )
     unique_val_loader = DataLoader(
         unique_val_dataset,
         batch_size=eval_cfg.get("recog_batch_size", local_r_bs),
         sampler=unique_val_sampler,
         shuffle=False,
-        num_workers=train_cfg["num_workers"],
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        **worker_kwargs,
     )
     pad_val_loader = DataLoader(
         pad_val_dataset,
         batch_size=eval_cfg.get("pad_batch_size", local_p_bs),
         shuffle=False,
-        num_workers=train_cfg["num_workers"],
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        **worker_kwargs,
     )
 
     # Model

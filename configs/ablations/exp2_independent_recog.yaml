@@ -19,8 +19,11 @@ data:
 training:
   epochs: 200
   recog_batch_size: 128
-  num_workers: 8
+  num_workers: 2
   pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+  drop_last: true
 
 model:
   model_name: "mobilevitv2_100.cvnets_in1k"
@@ -51,5 +54,5 @@ output:
   best_model_name: "best_recog_model.pth"
 
 evaluation:
-  recog_batch_size: 128
-  auth_batch_size: 1024
+  recog_batch_size: 256
+  auth_batch_size: 16384

@@ -13,8 +13,11 @@ data:
 training:
   epochs: 40
   pad_batch_size: 128
-  num_workers: 8
+  num_workers: 2
   pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+  drop_last: true
 
 model:
   model_name: "mobilevitv2_100.cvnets_in1k"
@@ -41,4 +44,4 @@ output:
   best_model_name: "best_pad_model.pth"
 
 evaluation:
-  pad_batch_size: 128
+  pad_batch_size: 256

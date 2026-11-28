@@ -21,8 +21,10 @@ training:
   epochs: 2
   recog_batch_size: 4
   pad_batch_size: 4
+  sync_mode: "max_cycle"
   num_workers: 0
   pin_memory: false
+  drop_last: false
 
 model:
   model_name: "mobilevitv2_100.cvnets_in1k"
