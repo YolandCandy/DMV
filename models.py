@@ -65,21 +65,29 @@ class DualMobileViT(nn.Module):
         out = self.shared_stages(x)
         return out
 
-    def forward(self, x, branch=None):
+    def forward(self, x, branch=None, n_recog=None):
         shared_features = self.shared_forward(x)
 
         branch_a_out = None
         branch_b_out = None
 
         if branch is None or branch == "a":
-            branch_a_x = shared_features
+            branch_a_x = (
+                shared_features[:n_recog]
+                if (branch is None and n_recog is not None)
+                else shared_features
+            )
             branch_a_x = self.branch_a_stages(branch_a_x)
             branch_a_x = self.branch_a_final_conv(branch_a_x)
             branch_a_x = branch_a_x.mean([-2, -1])
             branch_a_out = self.branch_a_head(branch_a_x)
 
         if branch is None or branch == "b":
-            branch_b_x = shared_features
+            branch_b_x = (
+                shared_features[n_recog:]
+                if (branch is None and n_recog is not None)
+                else shared_features
+            )
             branch_b_x = self.branch_b_stages(branch_b_x)
             branch_b_x = self.branch_b_final_conv(branch_b_x)
             branch_b_x = branch_b_x.mean([-2, -1])

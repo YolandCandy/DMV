@@ -14,7 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import yaml
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 from torch.utils.data.distributed import DistributedSampler
 from tqdm import tqdm
 
@@ -86,24 +86,81 @@ def _unwrap(module):
 class LocalMetricsLogger:
     """Logs training metrics to JSONL and CSV files directly on disk."""
 
+    DEFAULT_CSV_FIELDS = [
+        "epoch",
+        "train/loss",
+        "train/recog_loss",
+        "train/pad_loss",
+        "val/eer",
+        "val/eer_threshold",
+        "val/ace",
+        "val/apcer",
+        "val/bpcer",
+        "val/pad_threshold",
+        "val/avg_ace_eer",
+        "lr",
+        "steps_per_epoch",
+        "sync_mode",
+        "time_sec",
+    ]
+
     def __init__(self, output_dir: str):
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
         self.jsonl_path = os.path.join(output_dir, "training_log.jsonl")
         self.csv_path = os.path.join(output_dir, "metrics.csv")
         self.csv_initialized = os.path.exists(self.csv_path)
+        self.fieldnames = list(self.DEFAULT_CSV_FIELDS)
+        if self.csv_initialized:
+            try:
+                with open(self.csv_path, "r", encoding="utf-8") as f:
+                    header = f.readline().strip()
+                if header:
+                    self.fieldnames = [h.strip() for h in header.split(",")]
+            except Exception:
+                pass
 
     def log(self, metrics: dict) -> None:
         with open(self.jsonl_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(metrics) + "\n")
 
-        fieldnames = list(metrics.keys())
         with open(self.csv_path, "a", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer = csv.DictWriter(
+                f, fieldnames=self.fieldnames, extrasaction="ignore", restval=""
+            )
             if not self.csv_initialized:
                 writer.writeheader()
                 self.csv_initialized = True
             writer.writerow(metrics)
+
+
+def save_last_checkpoint(
+    ckpt_dir: str,
+    epoch: int,
+    model: nn.Module,
+    arcface_loss: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    scheduler,
+    scaler: torch.amp.GradScaler,
+    best_avg_ace_eer: float,
+    filename: str = "last_ckpt.pth",
+) -> None:
+    os.makedirs(ckpt_dir, exist_ok=True)
+    path = os.path.join(ckpt_dir, filename)
+    tmp_path = path + ".tmp"
+    torch.save(
+        {
+            "epoch": epoch,
+            "model": _unwrap(model).state_dict(),
+            "arcface_loss": _unwrap(arcface_loss).state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "scaler": scaler.state_dict(),
+            "best_avg_ace_eer": float(best_avg_ace_eer),
+        },
+        tmp_path,
+    )
+    os.replace(tmp_path, path)
 
 
 def save_best(
@@ -117,9 +174,9 @@ def save_best(
     path = os.path.join(ckpt_dir, best_name)
     torch.save(
         {
-            "epoch": epoch,
+            "epoch": int(epoch),
             "model": _unwrap(model).state_dict(),
-            "avg_ace_eer": avg_ace_eer,
+            "avg_ace_eer": float(avg_ace_eer),
         },
         path,
     )
@@ -175,8 +232,9 @@ def get_embeddings(
         disable=not is_main(),
     )
 
+    mem_fmt = torch.channels_last if device.type == "cuda" else torch.contiguous_format
     for idxs, imgs in pbar:
-        imgs = imgs.to(device, non_blocking=True)
+        imgs = imgs.to(device, non_blocking=True, memory_format=mem_fmt)
         with torch.autocast(device_type=device.type):
             embs, _ = model(imgs, branch="a")
         embs = F.normalize(embs, dim=1).float()
@@ -220,7 +278,7 @@ def evaluate_recog(
         all_labels.append(labels.numpy())
 
     return compute_authentication_metrics(
-        np.concatenate(all_scores), np.concatenate(all_labels)
+        np.concatenate(all_scores), np.concatenate(all_labels), return_curves=False
     )
 
 
@@ -230,10 +288,12 @@ def evaluate_pad(
     val_loader: DataLoader,
     device: torch.device,
     epoch: int,
-) -> dict[str, float]:
+) -> dict[str, float] | None:
     model.eval()
     total_loss = 0.0
+    n_batches = 0
     all_probs, all_labels = [], []
+    mem_fmt = torch.channels_last if device.type == "cuda" else torch.contiguous_format
 
     pbar = tqdm(
         val_loader,
@@ -244,7 +304,7 @@ def evaluate_pad(
     )
 
     for images, labels in pbar:
-        images = images.to(device, non_blocking=True)
+        images = images.to(device, non_blocking=True, memory_format=mem_fmt)
         labels = labels.to(device, non_blocking=True)
 
         with torch.autocast(device_type=device.type):
@@ -252,14 +312,29 @@ def evaluate_pad(
             loss = F.binary_cross_entropy_with_logits(logits.squeeze(1), labels.float())
 
         total_loss += loss.item()
+        n_batches += 1
         probs = torch.sigmoid(logits)
         all_probs.append(probs.float().cpu().numpy())
         all_labels.append(labels.cpu().numpy())
 
-    avg_loss = total_loss / max(1, len(val_loader))
-    all_probs = np.concatenate(all_probs)
-    all_labels = np.concatenate(all_labels)
-    metrics = compute_pad_metrics(all_probs, all_labels)
+    local_probs = np.concatenate(all_probs) if all_probs else np.empty((0, 1), dtype=np.float32)
+    local_labels = np.concatenate(all_labels) if all_labels else np.empty((0,), dtype=np.int64)
+
+    if dist.is_available() and dist.is_initialized():
+        gathered = [None for _ in range(dist.get_world_size())]
+        dist.all_gather_object(gathered, (total_loss, n_batches, local_probs, local_labels))
+        if not is_main():
+            return None
+        total_loss = sum(g[0] for g in gathered)
+        n_batches = sum(g[1] for g in gathered)
+        all_probs_arr = np.concatenate([g[2] for g in gathered if len(g[2]) > 0])
+        all_labels_arr = np.concatenate([g[3] for g in gathered if len(g[3]) > 0])
+    else:
+        all_probs_arr = local_probs
+        all_labels_arr = local_labels
+
+    avg_loss = total_loss / max(1, n_batches)
+    metrics = compute_pad_metrics(all_probs_arr, all_labels_arr)
     return {"loss": avg_loss, **metrics}
 
 
@@ -292,9 +367,10 @@ def train_one_epoch(
     if hasattr(pad_sampler, "set_epoch"):
         pad_sampler.set_epoch(epoch)
 
-    total_loss = 0.0
-    total_recog_loss = 0.0
-    total_pad_loss = 0.0
+    total_loss_t = torch.zeros((), device=device)
+    total_recog_t = torch.zeros((), device=device)
+    total_pad_t = torch.zeros((), device=device)
+    mem_fmt = torch.channels_last if device.type == "cuda" else torch.contiguous_format
 
     all_params = list(model.parameters()) + list(arcface_loss.parameters())
 
@@ -322,10 +398,13 @@ def train_one_epoch(
         disable=not is_main(),
     )
 
-    for (recog_images, recog_labels), (pad_images, pad_labels) in pbar:
-        recog_images = recog_images.to(device, non_blocking=True)
+    log_interval = 10
+    for step_idx, ((recog_images, recog_labels), (pad_images, pad_labels)) in enumerate(
+        pbar, start=1
+    ):
+        recog_images = recog_images.to(device, non_blocking=True, memory_format=mem_fmt)
         recog_labels = recog_labels.to(device, non_blocking=True)
-        pad_images = pad_images.to(device, non_blocking=True)
+        pad_images = pad_images.to(device, non_blocking=True, memory_format=mem_fmt)
         pad_labels = pad_labels.to(device, non_blocking=True)
 
         optimizer.zero_grad(set_to_none=True)
@@ -359,23 +438,25 @@ def train_one_epoch(
         if new_scale >= old_scale:
             scheduler.step()
 
-        combined_loss = weighted_recog_loss.item() + weighted_pad_loss.item()
-        total_loss += combined_loss
-        total_recog_loss += recog_loss.item()
-        total_pad_loss += pad_loss.item()
+        combined_loss_t = weighted_recog_loss.detach() + weighted_pad_loss.detach()
+        total_loss_t += combined_loss_t
+        total_recog_t += recog_loss.detach()
+        total_pad_t += pad_loss.detach()
 
-        lr_val = scheduler.get_last_lr()[0]
-        pbar.set_postfix(
-            loss=f"{combined_loss:.4f}",
-            recog=f"{recog_loss.item():.4f}",
-            pad=f"{pad_loss.item():.4f}",
-            lr=f"{lr_val:.2e}",
-        )
+        if is_main() and (step_idx == 1 or step_idx % log_interval == 0 or step_idx == steps_per_epoch):
+            lr_val = scheduler.get_last_lr()[0]
+            pbar.set_postfix(
+                loss=f"{combined_loss_t.item():.4f}",
+                recog=f"{recog_loss.item():.4f}",
+                pad=f"{pad_loss.item():.4f}",
+                lr=f"{lr_val:.2e}",
+            )
 
+    denom = max(1, steps_per_epoch)
     return {
-        "train/loss": total_loss / max(1, steps_per_epoch),
-        "train/recog_loss": total_recog_loss / max(1, steps_per_epoch),
-        "train/pad_loss": total_pad_loss / max(1, steps_per_epoch),
+        "train/loss": (total_loss_t / denom).item(),
+        "train/recog_loss": (total_recog_t / denom).item(),
+        "train/pad_loss": (total_pad_t / denom).item(),
     }
 
 
@@ -458,12 +539,16 @@ def main(cfg: dict) -> None:
         unique_val_sampler = None
 
     num_workers = train_cfg["num_workers"]
+    val_num_workers = min(2, num_workers)
     pin_memory = train_cfg.get("pin_memory", True)
     drop_last = train_cfg.get("drop_last", False)
-    worker_kwargs = {}
+    train_worker_kwargs = {}
     if num_workers > 0:
-        worker_kwargs["persistent_workers"] = train_cfg.get("persistent_workers", True)
-        worker_kwargs["prefetch_factor"] = train_cfg.get("prefetch_factor", 2)
+        train_worker_kwargs["persistent_workers"] = train_cfg.get("persistent_workers", True)
+        train_worker_kwargs["prefetch_factor"] = train_cfg.get("prefetch_factor", 2)
+    val_worker_kwargs = {}
+    if val_num_workers > 0:
+        val_worker_kwargs["prefetch_factor"] = train_cfg.get("prefetch_factor", 2)
 
     recog_train_loader = DataLoader(
         recog_train_dataset,
@@ -473,7 +558,7 @@ def main(cfg: dict) -> None:
         num_workers=num_workers,
         pin_memory=pin_memory,
         drop_last=drop_last,
-        **worker_kwargs,
+        **train_worker_kwargs,
     )
     pad_train_loader = DataLoader(
         pad_train_dataset,
@@ -483,36 +568,41 @@ def main(cfg: dict) -> None:
         num_workers=num_workers,
         pin_memory=pin_memory,
         drop_last=drop_last,
-        **worker_kwargs,
+        **train_worker_kwargs,
     )
     recog_val_loader = DataLoader(
         recog_val_dataset,
         batch_size=eval_cfg["auth_batch_size"],
         shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-        **worker_kwargs,
+        num_workers=0,
+        pin_memory=False,
     )
     unique_val_loader = DataLoader(
         unique_val_dataset,
         batch_size=eval_cfg.get("recog_batch_size", local_r_bs),
         sampler=unique_val_sampler,
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=val_num_workers,
         pin_memory=pin_memory,
-        **worker_kwargs,
+        **val_worker_kwargs,
+    )
+    pad_val_shard = (
+        Subset(pad_val_dataset, list(range(local_rank, len(pad_val_dataset), world_size)))
+        if ddp_active
+        else pad_val_dataset
     )
     pad_val_loader = DataLoader(
-        pad_val_dataset,
+        pad_val_shard,
         batch_size=eval_cfg.get("pad_batch_size", local_p_bs),
         shuffle=False,
-        num_workers=num_workers,
+        num_workers=val_num_workers,
         pin_memory=pin_memory,
-        **worker_kwargs,
+        **val_worker_kwargs,
     )
 
     # Model
-    model = get_model(model_cfg["model_name"], model_cfg).to(device)
+    mem_fmt = torch.channels_last if device.type == "cuda" else torch.contiguous_format
+    model = get_model(model_cfg["model_name"], model_cfg).to(device, memory_format=mem_fmt)
     if ddp_active:
         model = DDP(
             model,
@@ -545,25 +635,51 @@ def main(cfg: dict) -> None:
     else:
         steps_per_epoch = min(len(recog_train_loader), len(pad_train_loader))
 
+    total_epochs = int(train_cfg["epochs"])
     scheduler = get_scheduler(
         sched_name=sched_cfg["sched_name"],
         optimizer=optimizer,
         iters=max(1, steps_per_epoch),
-        epochs=train_cfg["epochs"],
+        epochs=total_epochs,
         sched_cfg=sched_cfg,
     )
     scaler = torch.amp.GradScaler(device.type, enabled=(device.type == "cuda"))
 
+    start_epoch = 1
+    best_avg_ace_eer = float("inf")
+    last_ckpt_path = os.path.join(output_cfg["checkpoint_dir"], "last_ckpt.pth")
+    if train_cfg.get("auto_resume", True) and os.path.exists(last_ckpt_path):
+        ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=False)
+        _unwrap(model).load_state_dict(ckpt["model"])
+        if "arcface_loss" in ckpt:
+            _unwrap(arcface_loss).load_state_dict(ckpt["arcface_loss"])
+        if "optimizer" in ckpt:
+            optimizer.load_state_dict(ckpt["optimizer"])
+        if "scheduler" in ckpt:
+            scheduler.load_state_dict(ckpt["scheduler"])
+        if "scaler" in ckpt:
+            scaler.load_state_dict(ckpt["scaler"])
+        start_epoch = int(ckpt.get("epoch", 0)) + 1
+        best_avg_ace_eer = float(ckpt.get("best_avg_ace_eer", float("inf")))
+        if is_main():
+            print(
+                f"[Exp 3 Resume] Loaded {last_ckpt_path} -> resuming from epoch {start_epoch}/{total_epochs} "
+                f"(best avg(ACE,EER)={best_avg_ace_eer:.2%})"
+            )
+
+    eval_every = max(1, int(train_cfg.get("eval_every", 1)))
+    eval_last_n = max(0, int(train_cfg.get("eval_last_n_epochs", 10)))
+
     if is_main():
         print(
             f"[Exp 3] sync_mode={sync_mode} | recog_steps={len(recog_train_loader)}, "
-            f"pad_steps={len(pad_train_loader)} -> steps_per_epoch={steps_per_epoch}"
+            f"pad_steps={len(pad_train_loader)} -> steps_per_epoch={steps_per_epoch} "
+            f"| eval_every={eval_every} (last {eval_last_n} ep)"
         )
 
     # Loop
-    best_avg_ace_eer = float("inf")
     epoch_pbar = tqdm(
-        range(1, train_cfg["epochs"] + 1),
+        range(start_epoch, total_epochs + 1),
         desc="Exp 3 Alternate Training",
         unit="epoch",
         disable=not is_main(),
@@ -592,59 +708,96 @@ def main(cfg: dict) -> None:
         if ddp_active:
             dist.barrier()
 
-        global_embeddings = get_embeddings(
-            _unwrap(model), unique_val_loader, device, epoch
+        should_eval = (
+            epoch == 1
+            or epoch % eval_every == 0
+            or epoch > total_epochs - eval_last_n
+            or epoch == total_epochs
         )
 
-        if is_main():
-            recog_metrics = evaluate_recog(
-                recog_val_loader, global_embeddings, device, epoch
+        if should_eval:
+            global_embeddings = get_embeddings(
+                _unwrap(model), unique_val_loader, device, epoch
             )
-            pad_metrics = evaluate_pad(
-                _unwrap(model), pad_val_loader, device, epoch
-            )
+            pad_metrics = evaluate_pad(_unwrap(model), pad_val_loader, device, epoch)
 
-            eer = recog_metrics["eer"]
-            ace = pad_metrics["ace"]
-            avg_ace_eer = (ace + eer) / 2.0
-            elapsed = time.time() - start_t
+            if is_main():
+                recog_metrics = evaluate_recog(
+                    recog_val_loader, global_embeddings, device, epoch
+                )
 
-            log_entry = {
-                "epoch": epoch,
-                "train/loss": train_stats["train/loss"],
-                "train/recog_loss": train_stats["train/recog_loss"],
-                "train/pad_loss": train_stats["train/pad_loss"],
-                "val/eer": eer,
-                "val/eer_threshold": recog_metrics["eer_threshold"],
-                "val/ace": ace,
-                "val/apcer": pad_metrics["apcer"],
-                "val/bpcer": pad_metrics["bpcer"],
-                "val/pad_threshold": pad_metrics["threshold"],
-                "val/avg_ace_eer": avg_ace_eer,
-                "lr": scheduler.get_last_lr()[0],
-                "steps_per_epoch": steps_per_epoch,
-                "sync_mode": sync_mode,
-                "time_sec": round(elapsed, 2),
-            }
+                eer = recog_metrics["eer"]
+                ace = pad_metrics["ace"]
+                avg_ace_eer = (ace + eer) / 2.0
+                elapsed = time.time() - start_t
 
-            logger.log(log_entry)
+                log_entry = {
+                    "epoch": epoch,
+                    "train/loss": train_stats["train/loss"],
+                    "train/recog_loss": train_stats["train/recog_loss"],
+                    "train/pad_loss": train_stats["train/pad_loss"],
+                    "val/eer": eer,
+                    "val/eer_threshold": recog_metrics["eer_threshold"],
+                    "val/ace": ace,
+                    "val/apcer": pad_metrics["apcer"],
+                    "val/bpcer": pad_metrics["bpcer"],
+                    "val/pad_threshold": pad_metrics["threshold"],
+                    "val/avg_ace_eer": avg_ace_eer,
+                    "lr": scheduler.get_last_lr()[0],
+                    "steps_per_epoch": steps_per_epoch,
+                    "sync_mode": sync_mode,
+                    "time_sec": round(elapsed, 2),
+                }
 
-            if wandb is not None and wandb.run is not None:
-                wandb.log(log_entry)
+                logger.log(log_entry)
 
-            tqdm.write(
-                f"[Exp 3] Ep {epoch:03d} | Loss: {train_stats['train/loss']:.4f} "
-                f"| val EER: {eer:.2%} | val ACE: {ace:.2%} | avg(ACE,EER): {avg_ace_eer:.2%}"
-            )
+                if wandb is not None and wandb.run is not None:
+                    wandb.log(log_entry)
 
-            if avg_ace_eer < best_avg_ace_eer:
-                best_avg_ace_eer = avg_ace_eer
-                save_best(
+                tqdm.write(
+                    f"[Exp 3] Ep {epoch:03d} | Loss: {train_stats['train/loss']:.4f} "
+                    f"| val EER: {eer:.2%} | val ACE: {ace:.2%} | avg(ACE,EER): {avg_ace_eer:.2%} | {elapsed:.1f}s"
+                )
+
+                if avg_ace_eer < best_avg_ace_eer:
+                    best_avg_ace_eer = avg_ace_eer
+                    save_best(
+                        output_cfg["checkpoint_dir"],
+                        output_cfg["best_model_name"],
+                        epoch,
+                        model,
+                        avg_ace_eer,
+                    )
+
+                save_last_checkpoint(
                     output_cfg["checkpoint_dir"],
-                    output_cfg["best_model_name"],
                     epoch,
                     model,
-                    avg_ace_eer,
+                    arcface_loss,
+                    optimizer,
+                    scheduler,
+                    scaler,
+                    best_avg_ace_eer,
+                )
+        else:
+            if is_main():
+                elapsed = time.time() - start_t
+                log_entry = {
+                    "epoch": epoch,
+                    "train/loss": train_stats["train/loss"],
+                    "train/recog_loss": train_stats["train/recog_loss"],
+                    "train/pad_loss": train_stats["train/pad_loss"],
+                    "lr": scheduler.get_last_lr()[0],
+                    "steps_per_epoch": steps_per_epoch,
+                    "sync_mode": sync_mode,
+                    "time_sec": round(elapsed, 2),
+                }
+                logger.log(log_entry)
+                if wandb is not None and wandb.run is not None:
+                    wandb.log(log_entry)
+                tqdm.write(
+                    f"[Exp 3] Ep {epoch:03d} | Loss: {train_stats['train/loss']:.4f} "
+                    f"| [val skipped] | {elapsed:.1f}s"
                 )
 
         if ddp_active:

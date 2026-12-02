@@ -1,4 +1,5 @@
 import glob
+import hashlib
 import json
 import os
 import random
@@ -9,6 +10,21 @@ from typing import Callable, Optional
 import torchvision.transforms as transforms
 from PIL import Image
 from torch.utils.data import Dataset
+
+
+def get_cached_image_path(orig_path: str, cache_dir: str) -> str:
+    norm = orig_path.replace("\\", "/")
+    digest = hashlib.blake2b(norm.encode("utf-8"), digest_size=16).hexdigest()
+    return os.path.join(cache_dir, digest[:2], f"{digest}.png")
+
+
+def resolve_cached_path(orig_path: str, cache_dir: Optional[str] = None) -> str:
+    cdir = cache_dir if cache_dir is not None else os.environ.get("DMV_IMAGE_CACHE_DIR", "")
+    if cdir:
+        cand = get_cached_image_path(orig_path, cdir)
+        if os.path.exists(cand):
+            return cand
+    return orig_path
 
 
 def _extract_id(path: str, id_type: str = "subject") -> str:
@@ -944,12 +960,13 @@ class RecogTrainingDataset(Dataset):
         self.n_ids = len(id_to_label)
 
         self.labels = [id_to_label[k] for k in finger_ids]
+        self._resolved_paths = [resolve_cached_path(p) for p in self.paths]
 
     def __len__(self):
         return len(self.paths)
 
     def __getitem__(self, idx):
-        img = Image.open(self.paths[idx]).convert("RGB")
+        img = Image.open(self._resolved_paths[idx]).convert("RGB")
         label = self.labels[idx]
         if self.transform:
             img = self.transform(img)
@@ -1042,13 +1059,14 @@ class UniqueFingerprintDataset(Dataset):
         self, idx_to_path: dict[str, int], transform: Optional[Callable] = None
     ):
         self.idx_to_path = idx_to_path
+        self._resolved = {idx: resolve_cached_path(p) for idx, p in idx_to_path.items()}
         self.transform = transform
 
     def __len__(self):
         return len(self.idx_to_path)
 
     def __getitem__(self, idx):
-        img = Image.open(self.idx_to_path[idx]).convert("RGB")
+        img = Image.open(self._resolved[idx]).convert("RGB")
         if self.transform:
             img = self.transform(img)
         return idx, img
@@ -1102,6 +1120,7 @@ class IdentificationEvaluationDataset(Dataset):
 
         self.all_paths = self.gallery_paths + self.probe_paths
         self.all_labels = self.gallery_labels + self.probe_labels
+        self._resolved_paths = [resolve_cached_path(p) for p in self.all_paths]
 
         self.n_gallery = len(self.gallery_paths)
         self.n_probes = len(self.probe_paths)
@@ -1110,7 +1129,7 @@ class IdentificationEvaluationDataset(Dataset):
         return len(self.all_paths)
 
     def __getitem__(self, idx):
-        path = self.all_paths[idx]
+        path = self._resolved_paths[idx]
         label = self.all_labels[idx]
         img = Image.open(path).convert("RGB")
 
@@ -1143,13 +1162,14 @@ class PADDataset(Dataset):
         self.samples = []
         for finger, paths in finger_to_paths.items():
             self.samples.extend(paths)
+        self._resolved_paths = [resolve_cached_path(p) for p, _ in self.samples]
 
     def __len__(self):
         return len(self.samples)
 
     def __getitem__(self, idx):
-        path, label = self.samples[idx]
-        img = Image.open(path).convert("RGB")
+        _, label = self.samples[idx]
+        img = Image.open(self._resolved_paths[idx]).convert("RGB")
         if self.transform:
             img = self.transform(img)
         return img, label

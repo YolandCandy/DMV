@@ -26,6 +26,9 @@ training:
   persistent_workers: true
   prefetch_factor: 2
   drop_last: true
+  eval_every: 5
+  eval_last_n_epochs: 20
+  auto_resume: true
 
 model:
   model_name: "mobilevitv2_100.cvnets_in1k"

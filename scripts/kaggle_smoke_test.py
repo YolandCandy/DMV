@@ -269,11 +269,11 @@ def run_smoke_epochs(
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type):
                 combined = torch.cat([r_imgs, p_imgs], dim=0)
-                embs, logits = model(combined)
                 n_recog = r_imgs.size(0)
-                loss_r, _ = arcface_loss(embs[:n_recog], r_lbls)
+                embs, logits = model(combined, n_recog=n_recog)
+                loss_r, _ = arcface_loss(embs, r_lbls)
                 loss_p = F.binary_cross_entropy_with_logits(
-                    logits[n_recog:].squeeze(1), p_lbls.float()
+                    logits.squeeze(1), p_lbls.float()
                 )
                 loss = (
                     loss_cfg.get("recog_weight", 1.0) * loss_r
@@ -281,9 +281,11 @@ def run_smoke_epochs(
                 )
 
             scaler.scale(loss).backward()
+            old_scale = scaler.get_scale()
             scaler.step(optimizer)
             scaler.update()
-            scheduler.step()
+            if scaler.get_scale() >= old_scale:
+                scheduler.step()
             total_loss += loss.item()
 
         avg_loss = total_loss / max(1, eff_steps)

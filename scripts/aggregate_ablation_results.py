@@ -24,9 +24,13 @@ def parse_jsonl(log_path: str) -> list[dict]:
 
 
 def find_best_record(records: list[dict]) -> dict:
-    if not records:
+    valid = [
+        r for r in records
+        if r.get("val/avg_ace_eer") is not None and r.get("val/avg_ace_eer") == r.get("val/avg_ace_eer")
+    ]
+    if not valid:
         return {}
-    return min(records, key=lambda r: r.get("val/avg_ace_eer", float("inf")))
+    return min(valid, key=lambda r: r["val/avg_ace_eer"])
 
 
 def fmt_pct(val: float) -> str:
@@ -342,17 +346,28 @@ def main():
         try:
             fig, axes = plt.subplots(1, 3, figsize=(18, 5))
             for name, records in plot_data.items():
-                epochs = [r["epoch"] for r in records if "epoch" in r]
-                losses = [r.get("train/loss") for r in records if "train/loss" in r]
-                eers = [r.get("val/eer", 0) * 100 for r in records if "val/eer" in r]
-                aces = [r.get("val/ace", 0) * 100 for r in records if "val/ace" in r]
+                loss_pts = [
+                    (r["epoch"], r["train/loss"])
+                    for r in records
+                    if "epoch" in r and r.get("train/loss") is not None
+                ]
+                eer_pts = [
+                    (r["epoch"], r["val/eer"] * 100)
+                    for r in records
+                    if "epoch" in r and r.get("val/eer") is not None
+                ]
+                ace_pts = [
+                    (r["epoch"], r["val/ace"] * 100)
+                    for r in records
+                    if "epoch" in r and r.get("val/ace") is not None
+                ]
 
-                if epochs and losses:
-                    axes[0].plot(epochs[: len(losses)], losses, label=name)
-                if epochs and eers:
-                    axes[1].plot(epochs[: len(eers)], eers, label=name)
-                if epochs and aces:
-                    axes[2].plot(epochs[: len(aces)], aces, label=name)
+                if loss_pts:
+                    axes[0].plot([p[0] for p in loss_pts], [p[1] for p in loss_pts], label=name)
+                if eer_pts:
+                    axes[1].plot([p[0] for p in eer_pts], [p[1] for p in eer_pts], label=name)
+                if ace_pts:
+                    axes[2].plot([p[0] for p in ace_pts], [p[1] for p in ace_pts], label=name)
 
             axes[0].set_title("Training Loss (CASIA-Free)")
             axes[0].set_xlabel("Epoch")

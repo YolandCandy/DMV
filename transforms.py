@@ -89,6 +89,8 @@ class ExtractFingerprintForeground:
 class SquarePad:
     def __call__(self, image):
         w, h = image.size
+        if w == h:
+            return image
         max_wh = max(w, h)
         hp = (max_wh - w) // 2
         vp = (max_wh - h) // 2
@@ -96,10 +98,20 @@ class SquarePad:
         return F.pad(image, padding, fill=255, padding_mode="constant")
 
 
+class ResizeIfNeeded:
+    def __init__(self, size=(224, 224)):
+        self.size = size
+
+    def __call__(self, image):
+        if image.size == (self.size[1], self.size[0]):
+            return image
+        return F.resize(image, self.size)
+
+
 train_transform = transforms.Compose(
     [
         SquarePad(),
-        transforms.Resize((224, 224)),
+        ResizeIfNeeded((224, 224)),
         transforms.ColorJitter(brightness=0.2, contrast=0.2),
         transforms.RandomRotation(10, fill=255),
         transforms.ToTensor(),
@@ -110,7 +122,7 @@ train_transform = transforms.Compose(
 test_transform = transforms.Compose(
     [
         SquarePad(),
-        transforms.Resize((224, 224)),
+        ResizeIfNeeded((224, 224)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ]
@@ -120,7 +132,7 @@ infer_transform = transforms.Compose(
     [
         ExtractFingerprintForeground(padding=10),
         SquarePad(),
-        transforms.Resize((224, 224)),
+        ResizeIfNeeded((224, 224)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ]

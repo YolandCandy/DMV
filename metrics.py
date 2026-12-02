@@ -31,6 +31,7 @@ def compute_pad_metrics(probabilities: np.ndarray, labels: np.ndarray) -> dict:
 def compute_authentication_metrics(
     scores: np.ndarray,
     labels: np.ndarray,
+    return_curves: bool = True,
 ) -> dict:
     if len(np.unique(labels)) < 2 or len(labels) == 0:
         return {
@@ -115,18 +116,24 @@ def compute_authentication_metrics(
         0.001: interp_tar_at_far(0.001),
     }
 
-    return {
+    result = {
         "eer": float(eer),
         "eer_threshold": float(eer_thr),
         "auc": auc_roc,
-        "thresholds": thrs.tolist(),
-        "fmr": fmr.tolist(),
-        "tar": tar.tolist(),
-        "fnmr": fnmr.tolist(),
         "tar_at_far_0.1": tar_at_far[0.1],
         "tar_at_far_0.01": tar_at_far[0.01],
         "tar_at_far_0.001": tar_at_far[0.001],
     }
+    if return_curves:
+        result.update(
+            {
+                "thresholds": thrs.tolist(),
+                "fmr": fmr.tolist(),
+                "tar": tar.tolist(),
+                "fnmr": fnmr.tolist(),
+            }
+        )
+    return result
 
 
 def compute_identification_metrics(
