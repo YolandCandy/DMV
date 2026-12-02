@@ -114,8 +114,12 @@ class LocalMetricsLogger:
                 pass
 
     def log(self, metrics: dict) -> None:
+        clean_metrics = {
+            k: (v.item() if isinstance(v, (np.generic, torch.Tensor)) and getattr(v, "ndim", 0) == 0 else v)
+            for k, v in metrics.items()
+        }
         with open(self.jsonl_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(metrics) + "\n")
+            f.write(json.dumps(clean_metrics) + "\n")
 
         with open(self.csv_path, "a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(
@@ -124,7 +128,7 @@ class LocalMetricsLogger:
             if not self.csv_initialized:
                 writer.writeheader()
                 self.csv_initialized = True
-            writer.writerow(metrics)
+            writer.writerow(clean_metrics)
 
 
 def save_last_checkpoint(

@@ -20,11 +20,11 @@ def compute_pad_metrics(probabilities: np.ndarray, labels: np.ndarray) -> dict:
     accuracy = accuracy_score(labels, predictions)
 
     return {
-        "threshold": threshold,
-        "accuracy": accuracy,
-        "ace": ace[idx],
-        "apcer": apcer[idx],
-        "bpcer": bpcer[idx],
+        "threshold": float(threshold),
+        "accuracy": float(accuracy),
+        "ace": float(ace[idx]),
+        "apcer": float(apcer[idx]),
+        "bpcer": float(bpcer[idx]),
     }
 
 
