@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 
 # Ensure DMV parent directory is in python path
@@ -27,70 +28,159 @@ NAMED_RECOG_DATASETS = (
 
 
 def _has_images_recursive(directory: str) -> bool:
-    for _, _, files in os.walk(directory):
+    for _, dirs, files in os.walk(directory):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         if any(f.lower().endswith(IMG_EXTS) for f in files):
             return True
     return False
 
 
+def _resolve_polyu_root(polyu_dir: str) -> str:
+    """
+    yolandcandy/polyu-dataset contains both contact-based_fingerprints (X_Y.jpg)
+    and contactless/split folders with incompatible or duplicate filenames.
+    Prefer contact-based_fingerprints automatically when present.
+    """
+    contact_based = os.path.join(polyu_dir, "contact-based_fingerprints")
+    if os.path.isdir(contact_based) and _has_images_recursive(contact_based):
+        return contact_based
+    return polyu_dir
+
+
 def find_dataset_subdirs(
-    base_dir: str, exclude_casia: bool = True
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    base_dir: str,
+    exclude_casia: bool = True,
+    exclude_atvs: bool = True,
+    exclude_neurotechnology: bool = True,
+) -> tuple[
+    list[tuple[str, str]],
+    list[tuple[str, str]],
+    list[tuple[str, str]],
+    dict[str, list[str]],
+]:
     """
     Scans base_dir (e.g. /kaggle/input or local data dir) for Recognition and PAD datasets.
+
+    Supported Kaggle dataset layouts:
+      - yolandcandy/polyu-dataset  -> PolyU/contact-based_fingerprints/{first_session,second_session}
+      - yolandcandy/fvc-dmv        -> FVC/{FVC2000,FVC2002,FVC2004}/Db1..Db4
+      - yolandcandy/sd301a-dmv     -> SD301a/...
+      - yolandcandy/sd302-dmv      -> SD302/...
+      - yolandcandy/livdet-dmv-clean -> LivDet/<Year>/<Sensor>/{Train,Test}/{Live,Spoof}
 
     Returns:
         recog_sources: list of (dataset_key, dir_path)
         livdet_sources: list of (dataset_key, dir_path)
         atvs_sources: list of (dataset_key, dir_path)
-        excluded_casia: list of CASIA paths skipped when exclude_casia=True
+        excluded_dirs: dict with keys 'casia', 'atvs', 'neurotechnology'
     """
     recog_sources: dict[str, str] = {}
     livdet_sources: dict[str, str] = {}
     atvs_sources: dict[str, str] = {}
-    excluded_casia: list[str] = []
+    excluded_dirs: dict[str, list[str]] = {
+        "casia": [],
+        "atvs": [],
+        "neurotechnology": [],
+    }
 
-    print(f"Scanning '{base_dir}' for fingerprint datasets (exclude_casia={exclude_casia})...")
+    print(
+        f"Scanning '{base_dir}' for fingerprint datasets "
+        f"(exclude_casia={exclude_casia}, exclude_atvs={exclude_atvs}, "
+        f"exclude_neurotechnology={exclude_neurotechnology})..."
+    )
 
     for root, dirs, files in os.walk(base_dir):
+        # Skip hidden directories such as .cache / .git
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+
         norm = root.replace("\\", "/")
+        norm_lower = norm.lower()
         base_name = os.path.basename(norm)
+        base_lower = base_name.lower()
 
         # 1. CASIA Guard
-        if "casia" in base_name.lower() or "casia" in norm.lower():
+        if "casia" in base_lower or "casia" in norm_lower:
             if exclude_casia:
-                if root not in excluded_casia:
-                    excluded_casia.append(root)
-                dirs[:] = []  # Do not descend into CASIA subdirs
+                if root not in excluded_dirs["casia"]:
+                    excluded_dirs["casia"].append(root)
+                dirs[:] = []
                 continue
             elif any(f.lower().endswith(IMG_EXTS) for f in files):
-                key = base_name
-                recog_sources.setdefault(key, root)
+                recog_sources.setdefault(base_name, root)
                 continue
 
-        # 2. Named top-level Recognition datasets (SD302, SD301a, PolyU, Neurotechnology-*)
-        if base_name in NAMED_RECOG_DATASETS:
-            if _has_images_recursive(root):
-                recog_sources.setdefault(base_name, root)
-            dirs[:] = []  # Already captured as a root
-            continue
+        # 2. Neurotechnology Guard
+        if "neurotechnology" in base_lower or "neurotechnology" in norm_lower:
+            if exclude_neurotechnology:
+                if root not in excluded_dirs["neurotechnology"]:
+                    excluded_dirs["neurotechnology"].append(root)
+                dirs[:] = []
+                continue
 
-        # 3. ATVS-FF (PAD dataset)
-        if base_name == "ATVS-FF":
+        # 3. ATVS-FF Guard (PAD dataset)
+        if base_name == "ATVS-FF" or "atvs" in base_lower:
+            if exclude_atvs:
+                if root not in excluded_dirs["atvs"]:
+                    excluded_dirs["atvs"].append(root)
+                dirs[:] = []
+                continue
             if _has_images_recursive(root):
                 atvs_sources.setdefault("ATVS-FF", root)
             dirs[:] = []
             continue
 
-        # 4. FVC subdirectories (e.g., FVC/FVC2000/Db1..Db4)
-        if any(base_name == f"Db{i}" for i in range(1, 5)) and "FVC" in norm:
+        # 4. PolyU Recognition dataset (smartly resolves contact-based_fingerprints)
+        if base_lower == "polyu":
+            polyu_root = _resolve_polyu_root(root)
+            if _has_images_recursive(polyu_root):
+                recog_sources.setdefault("PolyU", polyu_root)
+            dirs[:] = []
+            continue
+
+        # 5. SD301a Recognition dataset
+        if base_lower in {"sd301a", "nist_sd301a"}:
+            if _has_images_recursive(root):
+                recog_sources.setdefault("SD301a", root)
+            dirs[:] = []
+            continue
+
+        # 6. SD302 Recognition dataset (unified SD302/ or split nist_sd302a/b/d)
+        if base_lower == "sd302" or re.fullmatch(r"(?:nist_)?sd302[a-z]?", base_lower):
+            if _has_images_recursive(root):
+                key = "SD302" if base_lower == "sd302" else base_name
+                recog_sources.setdefault(key, root)
+            dirs[:] = []
+            continue
+
+        # 7. Neurotechnology Recognition datasets (only reached if exclude_neurotechnology=False)
+        if base_name in ("Neurotechnology-CrossMatch", "Neurotechnology-UareU"):
+            if _has_images_recursive(root):
+                recog_sources.setdefault(base_name, root)
+            dirs[:] = []
+            continue
+
+        # 8. FVC subdirectories:
+        #    Standard: FVC/FVC2000/Db1..Db4
+        #    Raw zip:  FVC2000/Dbs/Db1_a..Db4_b or FVC2004/Dbs/DB1_A..DB4_B
+        fvc_db_match = re.fullmatch(r"db([1-4])(?:_([ab]))?", base_lower)
+        if fvc_db_match and "fvc" in norm_lower:
             if any(f.lower().endswith(IMG_EXTS) for f in files):
-                parent_name = os.path.basename(os.path.dirname(norm))
-                key = f"{parent_name}_{base_name}"
+                path_parts = norm.split("/")
+                year_part = next(
+                    (
+                        p.upper()
+                        for p in reversed(path_parts[:-1])
+                        if re.fullmatch(r"fvc\d{4}", p, re.IGNORECASE)
+                    ),
+                    os.path.basename(os.path.dirname(norm)),
+                )
+                db_num = fvc_db_match.group(1)
+                suffix = f"_{fvc_db_match.group(2)}" if fvc_db_match.group(2) else ""
+                key = f"{year_part}_Db{db_num}{suffix}"
                 recog_sources.setdefault(key, root)
             continue
 
-        # 5. LivDet sensor directories (contain Train and/or Test under LivDet/<year>/<sensor>)
+        # 9. LivDet sensor directories (contain Train and/or Test under LivDet/<year>/<sensor>)
         if "LivDet" in norm and ("Train" in dirs or "Test" in dirs):
             parts = norm.split("/")
             if "LivDet" in parts:
@@ -108,12 +198,14 @@ def find_dataset_subdirs(
         sorted(recog_sources.items()),
         sorted(livdet_sources.items()),
         sorted(atvs_sources.items()),
-        sorted(set(excluded_casia)),
+        {k: sorted(set(v)) for k, v in excluded_dirs.items()},
     )
 
 
-def assert_no_casia_in_split(split_path: str) -> None:
-    """Strictly verifies that zero CASIA file paths or finger IDs exist in a split JSON."""
+def assert_excluded_absent(split_path: str, forbidden_keywords: list[str]) -> None:
+    """Strictly verifies that zero excluded dataset paths or finger IDs exist in a split JSON."""
+    if not forbidden_keywords:
+        return
     with open(split_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -122,24 +214,33 @@ def assert_no_casia_in_split(split_path: str) -> None:
         entries = data.get(split_name, {})
         if isinstance(entries, dict):
             for finger_id, paths in entries.items():
-                if "casia" in str(finger_id).lower():
-                    leaked.append(f"{split_name}:{finger_id}")
+                fid_l = str(finger_id).lower()
+                for kw in forbidden_keywords:
+                    if kw in fid_l:
+                        leaked.append(f"{split_name}:{finger_id} (matched '{kw}')")
                 for item in paths:
                     p = item[0] if isinstance(item, list) else item
-                    if "casia" in str(p).lower():
-                        leaked.append(str(p))
+                    p_l = str(p).lower()
+                    for kw in forbidden_keywords:
+                        if kw in p_l:
+                            leaked.append(f"{p} (matched '{kw}')")
 
     if leaked:
         raise AssertionError(
-            f"[CASIA GUARD FAILED] Found {len(leaked)} CASIA entries in {split_path}! "
+            f"[EXCLUSION GUARD FAILED] Found {len(leaked)} forbidden entries in {split_path}! "
             f"Examples: {leaked[:5]}"
         )
-    print(f"[CASIA GUARD PASSED] Verified 0 CASIA entries in {split_path}.")
+    print(
+        f"[EXCLUSION GUARD PASSED] Verified 0 entries matching {forbidden_keywords} in {split_path}."
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Auto-generate unified & per-dataset split JSONs (CASIA-free by default)"
+        description=(
+            "Auto-generate unified & per-dataset split JSONs "
+            "(excludes CASIA, ATVS-FF, and Neurotechnology by default)"
+        )
     )
     parser.add_argument(
         "--input-dir",
@@ -168,22 +269,38 @@ def main():
     parser.add_argument(
         "--include-casia",
         action="store_true",
-        help="Opt-in flag to include CASIA datasets (excluded by default for CASIA-free protocol)",
+        help="Opt-in flag to include CASIA datasets (excluded by default)",
+    )
+    parser.add_argument(
+        "--include-atvs",
+        action="store_true",
+        help="Opt-in flag to include ATVS-FF PAD dataset (excluded by default)",
+    )
+    parser.add_argument(
+        "--include-neurotechnology",
+        action="store_true",
+        help="Opt-in flag to include Neurotechnology datasets (excluded by default)",
     )
     args = parser.parse_args()
 
     exclude_casia = not args.include_casia
+    exclude_atvs = not args.include_atvs
+    exclude_neuro = not args.include_neurotechnology
     per_dataset_dir = os.path.join(args.output_dir, "per_dataset")
     os.makedirs(per_dataset_dir, exist_ok=True)
 
-    recog_sources, livdet_sources, atvs_sources, excluded_casia = find_dataset_subdirs(
-        args.input_dir, exclude_casia=exclude_casia
+    recog_sources, livdet_sources, atvs_sources, excluded_dirs = find_dataset_subdirs(
+        args.input_dir,
+        exclude_casia=exclude_casia,
+        exclude_atvs=exclude_atvs,
+        exclude_neurotechnology=exclude_neuro,
     )
 
-    if excluded_casia:
-        print(f"\n[CASIA Excluded] Skipped {len(excluded_casia)} CASIA path(s):")
-        for p in excluded_casia:
-            print(f"  - {p}")
+    for label, paths in excluded_dirs.items():
+        if paths:
+            print(f"\n[{label.upper()} Excluded] Skipped {len(paths)} path(s):")
+            for p in paths:
+                print(f"  - {p}")
 
     print(f"\nFound {len(recog_sources)} Recognition source(s): {[k for k, _ in recog_sources]}")
     print(f"Found {len(livdet_sources)} LivDet PAD source(s): {[k for k, _ in livdet_sources]}")
@@ -252,7 +369,7 @@ def main():
         except Exception as e:
             print(f"[Warning] Could not process LivDet source {l_dir}: {e}")
 
-    # 3. Process ATVS-FF PAD source (train-only per original DMV/data.py protocol)
+    # 3. Process ATVS-FF PAD source (only if --include-atvs is specified)
     for ds_key, a_dir in atvs_sources:
         out_pad = os.path.join(per_dataset_dir, f"pad_{ds_key}.json")
         out_recog_aux = os.path.join(per_dataset_dir, f"atvs_recog_aux_{ds_key}.json")
@@ -285,12 +402,21 @@ def main():
     final_recog_split = os.path.join(args.output_dir, recog_filename)
     final_pad_split = os.path.join(args.output_dir, "pad_splits.json")
 
+    recog_forbidden = []
+    if exclude_casia:
+        recog_forbidden.append("casia")
+    if exclude_neuro:
+        recog_forbidden.extend(["neurotechnology", "neurocm", "neurouau"])
+
+    pad_forbidden = []
+    if exclude_atvs:
+        pad_forbidden.extend(["atvs-ff", "atvsff"])
+
     if generated_recog_splits:
         print("\n--- Unifying Recognition Splits ---")
         unify_recog_splits(generated_recog_splits, output_path=final_recog_split)
         print(f"Generated unified Recog split: {final_recog_split}")
-        if exclude_casia:
-            assert_no_casia_in_split(final_recog_split)
+        assert_excluded_absent(final_recog_split, recog_forbidden)
     else:
         print("[Note] No recognition splits generated.")
 
@@ -298,6 +424,7 @@ def main():
         print("\n--- Unifying PAD Splits ---")
         unify_pad_splits(pad_split_paths=generated_pad_splits, output_path=final_pad_split)
         print(f"Generated unified PAD split: {final_pad_split}")
+        assert_excluded_absent(final_pad_split, pad_forbidden)
     else:
         print("[Note] No PAD splits generated.")
 
@@ -310,12 +437,25 @@ def main():
     for e in pad_manifest_entries:
         e["pct_of_pad"] = round(100.0 * e["total_samples"] / total_pad, 2) if total_pad else 0.0
 
+    protocol_tags = []
+    if exclude_casia:
+        protocol_tags.append("no_casia")
+    if exclude_atvs:
+        protocol_tags.append("no_atvs")
+    if exclude_neuro:
+        protocol_tags.append("no_neuro")
+    protocol_name = "_".join(protocol_tags) if protocol_tags else "full"
+
     manifest = {
-        "protocol": "casia_free" if exclude_casia else "full",
+        "protocol": protocol_name,
         "exclude_casia": exclude_casia,
+        "exclude_atvs": exclude_atvs,
+        "exclude_neurotechnology": exclude_neuro,
         "seed": args.seed,
         "min_samples": args.min_samples,
-        "excluded_casia_dirs": excluded_casia,
+        "excluded_casia_dirs": excluded_dirs["casia"],
+        "excluded_atvs_dirs": excluded_dirs["atvs"],
+        "excluded_neurotechnology_dirs": excluded_dirs["neurotechnology"],
         "unified_recog_split": final_recog_split if generated_recog_splits else None,
         "unified_pad_split": final_pad_split if generated_pad_splits else None,
         "per_dataset_dir": per_dataset_dir,

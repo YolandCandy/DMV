@@ -2,6 +2,7 @@ import glob
 import json
 import os
 import random
+import re
 from itertools import combinations
 from typing import Callable, Optional
 
@@ -16,6 +17,7 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
     )
 
     norm = path.replace("\\", "/")
+    norm_lower = norm.lower()
 
     if "CASIA-FSA" in norm:
         # RRRR_IIIIF_XXXX_Z_S.bmp
@@ -40,13 +42,21 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
 
         dst = "casiafv5"
 
-    elif "FVC" in norm:
-        # data/FVC/FVC2000/Db1/1_1.tif
+    elif "fvc" in norm_lower:
+        # Standard: data/FVC/FVC2000/Db1/1_1.tif
+        # Raw zip:  .../FVC2000/Dbs/Db1_a/1_1.tif or .../FVC2004/Dbs/DB2_A/44_6.tif
         path_parts = norm.split("/")
-
-        year = path_parts[-3]
-        db = path_parts[-2]
         filename = path_parts[-1]
+
+        year_match = next(
+            (p for p in reversed(path_parts[:-1]) if re.fullmatch(r"fvc\d{4}", p, re.IGNORECASE)),
+            None,
+        )
+        year = year_match.upper() if year_match else path_parts[-3]
+
+        db_raw = path_parts[-2]
+        db_match = re.match(r"db([1-4])(?:_[ab])?$", db_raw, re.IGNORECASE)
+        db = f"Db{db_match.group(1)}" if db_match else db_raw
 
         parts = filename.split("_")
         assert len(parts) == 2, f"Unexpected FVC filename format: {filename}"
@@ -105,8 +115,8 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
 
         dst = "neurouau"
 
-    elif "PolyU" in norm:
-        # X_Y.jpg
+    elif "polyu" in norm_lower:
+        # X_Y.jpg (from PolyU/contact-based_fingerprints/{first_session,second_session})
         filename = os.path.basename(norm)
         parts = filename.split("_")
         assert len(parts) == 2, f"Unexpected PolyU filename format: {filename}"
@@ -116,7 +126,7 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
 
         dst = "polyu"
 
-    elif "SD301a" in norm:
+    elif "sd301a" in norm_lower:
         # SUBJECT_ENCOUNTER_DEVICE_RESOLUTION_CAPTURE_FRGP.EXT
         filename = os.path.basename(norm)
         parts = filename.split("_")
@@ -127,7 +137,7 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
 
         dst = "sd301a"
 
-    elif "SD302" in norm:
+    elif "sd302" in norm_lower:
         """
         SUBJECT_DEVICE_CAPTURE_FRGP.EXT
         SUBJECT_DEVICE_RESOLUTION_CAPTURE_FRGP.EXT
@@ -151,6 +161,9 @@ def _extract_id(path: str, id_type: str = "subject") -> str:
         finger_id = parts[1]
 
         dst = "atvsff"
+
+    else:
+        raise ValueError(f"Unrecognized dataset path for _extract_id: {path}")
 
     if id_type == "subject":
         return f"{dst}_{subject_id}"
@@ -194,11 +207,32 @@ def create_recog_splits(
     print(f"Creating splits for {data_root}")
 
     exts = ("*.bmp", "*.tif", "*.png", "*.jpg")
-    all_paths = [
+    raw_paths = [
         p
         for ext in exts
         for p in glob.glob(os.path.join(data_root, "**", ext), recursive=True)
     ]
+
+    # Filter out hidden cache paths and non-single-finger NIST 4-finger slaps (FRGP outside 01..10)
+    valid_nist_frgp = {f"{i:02d}" for i in range(1, 11)}
+    all_paths = []
+    skipped_non_single = 0
+    for p in raw_paths:
+        p_norm = p.replace("\\", "/")
+        p_lower = p_norm.lower()
+        if "/.cache/" in p_lower:
+            continue
+        if "sd301a" in p_lower or "sd302" in p_lower:
+            if "/slap/" in p_lower:
+                skipped_non_single += 1
+                continue
+            frgp = os.path.splitext(os.path.basename(p_norm))[0].split("_")[-1]
+            if frgp not in valid_nist_frgp:
+                skipped_non_single += 1
+                continue
+        all_paths.append(p)
+    if skipped_non_single:
+        print(f"Filtered out {skipped_non_single:,} non-single-finger NIST slap/invalid-FRGP image(s).")
 
     subject_finger_paths = {}
     for path in all_paths:
@@ -315,11 +349,32 @@ def create_pad_splits(
     print(f"Creating splits for {data_root}")
 
     exts = ("*.bmp", "*.tif", "*.png", "*.jpg")
-    all_paths = [
+    raw_paths = [
         p
         for ext in exts
         for p in glob.glob(os.path.join(data_root, "**", ext), recursive=True)
     ]
+
+    # Filter out hidden cache paths and non-single-finger NIST 4-finger slaps (FRGP outside 01..10)
+    valid_nist_frgp = {f"{i:02d}" for i in range(1, 11)}
+    all_paths = []
+    skipped_non_single = 0
+    for p in raw_paths:
+        p_norm = p.replace("\\", "/")
+        p_lower = p_norm.lower()
+        if "/.cache/" in p_lower:
+            continue
+        if "sd301a" in p_lower or "sd302" in p_lower:
+            if "/slap/" in p_lower:
+                skipped_non_single += 1
+                continue
+            frgp = os.path.splitext(os.path.basename(p_norm))[0].split("_")[-1]
+            if frgp not in valid_nist_frgp:
+                skipped_non_single += 1
+                continue
+        all_paths.append(p)
+    if skipped_non_single:
+        print(f"Filtered out {skipped_non_single:,} non-single-finger NIST slap/invalid-FRGP image(s).")
 
     subject_finger_paths = {}
     for path in all_paths:
@@ -515,11 +570,32 @@ def create_LivDet_splits(
     print(f"Creating splits for {data_root}")
 
     exts = ("*.bmp", "*.tif", "*.png", "*.jpg")
-    all_paths = [
+    raw_paths = [
         p
         for ext in exts
         for p in glob.glob(os.path.join(data_root, "**", ext), recursive=True)
     ]
+
+    # Filter out hidden cache paths and non-single-finger NIST 4-finger slaps (FRGP outside 01..10)
+    valid_nist_frgp = {f"{i:02d}" for i in range(1, 11)}
+    all_paths = []
+    skipped_non_single = 0
+    for p in raw_paths:
+        p_norm = p.replace("\\", "/")
+        p_lower = p_norm.lower()
+        if "/.cache/" in p_lower:
+            continue
+        if "sd301a" in p_lower or "sd302" in p_lower:
+            if "/slap/" in p_lower:
+                skipped_non_single += 1
+                continue
+            frgp = os.path.splitext(os.path.basename(p_norm))[0].split("_")[-1]
+            if frgp not in valid_nist_frgp:
+                skipped_non_single += 1
+                continue
+        all_paths.append(p)
+    if skipped_non_single:
+        print(f"Filtered out {skipped_non_single:,} non-single-finger NIST slap/invalid-FRGP image(s).")
 
     train_subject_finger_paths = {}
     test_subject_finger_paths = {}
