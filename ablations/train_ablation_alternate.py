@@ -1,5 +1,6 @@
 import argparse
 import csv
+import gc
 import itertools
 import json
 import os
@@ -347,6 +348,16 @@ def evaluate_pad(
 # ---------------------------------------------------------------------------
 
 
+def _cycle_loader(loader: DataLoader, sampler=None, epoch: int = 0):
+    """Memory-safe infinite loader iterator (avoids itertools.cycle caching all batches in RAM)."""
+    wrap = 0
+    while True:
+        if wrap > 0 and hasattr(sampler, "set_epoch"):
+            sampler.set_epoch(epoch * 100 + wrap)
+        yield from loader
+        wrap += 1
+
+
 def train_one_epoch(
     model: nn.Module,
     arcface_loss: nn.Module,
@@ -380,12 +391,12 @@ def train_one_epoch(
 
     if sync_mode == "max_cycle":
         r_iter = (
-            itertools.cycle(recog_loader)
+            _cycle_loader(recog_loader, recog_sampler, epoch)
             if len(recog_loader) < steps_per_epoch
             else iter(recog_loader)
         )
         p_iter = (
-            itertools.cycle(pad_loader)
+            _cycle_loader(pad_loader, pad_sampler, epoch)
             if len(pad_loader) < steps_per_epoch
             else iter(pad_loader)
         )
@@ -587,7 +598,7 @@ def main(cfg: dict) -> None:
         sampler=unique_val_sampler,
         shuffle=False,
         num_workers=val_num_workers,
-        pin_memory=pin_memory,
+        pin_memory=False,
         **val_worker_kwargs,
     )
     pad_val_shard = (
@@ -600,7 +611,7 @@ def main(cfg: dict) -> None:
         batch_size=eval_cfg.get("pad_batch_size", local_p_bs),
         shuffle=False,
         num_workers=val_num_workers,
-        pin_memory=pin_memory,
+        pin_memory=False,
         **val_worker_kwargs,
     )
 
@@ -783,6 +794,8 @@ def main(cfg: dict) -> None:
                     scaler,
                     best_avg_ace_eer,
                 )
+            del global_embeddings, pad_metrics
+            gc.collect()
         else:
             if is_main():
                 elapsed = time.time() - start_t

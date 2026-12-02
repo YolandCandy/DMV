@@ -255,9 +255,13 @@ def run_smoke_epochs(
         arcface_loss.train()
         total_loss = 0.0
 
+        def _cycle(dl):
+            while True:
+                yield from dl
+
         if sync_mode == "max_cycle":
-            r_iter = itertools.cycle(recog_loader) if len(recog_loader) < eff_steps else iter(recog_loader)
-            p_iter = itertools.cycle(pad_loader) if len(pad_loader) < eff_steps else iter(pad_loader)
+            r_iter = _cycle(recog_loader) if len(recog_loader) < eff_steps else iter(recog_loader)
+            p_iter = _cycle(pad_loader) if len(pad_loader) < eff_steps else iter(pad_loader)
             pair_iter = itertools.islice(zip(r_iter, p_iter), eff_steps)
         else:
             pair_iter = zip(recog_loader, pad_loader)
