@@ -1,0 +1,218 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\citation{popli2021unified}
+\citation{iso30107,galbally2019intro}
+\citation{popli2021unified,grosz2023vitunified}
+\citation{popli2021unified,chugh2018spoofbuster}
+\citation{popli2021unified}
+\citation{grosz2023vitunified}
+\citation{grosz2023vitunified}
+\citation{popli2021unified}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
+\newlabel{sec:intro}{{1}{1}{}{section.1}{}}
+\citation{mehta2022mobilevit,mehta2022separable}
+\citation{popli2021unified,grosz2023vitunified}
+\def\@LN@column{1}
+\citation{cappelli2010mcc}
+\citation{engelsma2021deepprint}
+\citation{grosz2024afrnet}
+\citation{qiu2025ifvit}
+\citation{arslan2026minutiaefree}
+\citation{pan2024dmd}
+\citation{pan2025flare}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {section}{\numberline {2}Related work}{3}{section.2}\protected@file@percent }
+\newlabel{sec:related}{{2}{3}{}{section.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Fingerprint recognition}{3}{subsection.2.1}\protected@file@percent }
+\citation{parthasaradhi2005sweat}
+\citation{espinoza2011pores}
+\citation{gragnaniello2015lcpd}
+\citation{ghiani2017texture}
+\citation{nogueira2016cnn}
+\citation{chugh2018spoofbuster}
+\citation{chugh2021generalization}
+\citation{rai2024mosfpad}
+\citation{cheniti2025dualmodel}
+\citation{orru2019livdet,casula2021livdet}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Fingerprint presentation attack detection}{4}{subsection.2.2}\protected@file@percent }
+\citation{popli2021unified}
+\citation{grosz2023vitunified}
+\citation{mehta2022separable}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Unified recognition and PAD}{5}{subsection.2.3}\protected@file@percent }
+\citation{sandler2018mobilenetv2}
+\def\@LN@column{1}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Overview of DualMobileViT{}. A $224\times 224$ image passes through a shared stem (a $3\times 3$ convolution and three MV2 blocks; split point $S_0$) and then through two identical branches, each with three stages (an MV2 block of stride 2 and a MobileViTv2 block with $L=2,4,3$) and a task-specific head. Dashed arrows show gradient flow: each loss ($\mathcal  {L}_{\mathrm  {Rec}}$, $\mathcal  {L}_{\mathrm  {PAD}}$) is computed on its own branch, and the shared stem receives both. MV2: MobileNetV2 inverted residual block.}}{6}{figure.1}\protected@file@percent }
+\newlabel{fig:systems}{{1}{6}{Overview of \model {}. A $224\times 224$ image passes through a shared stem (a $3\times 3$ convolution and three MV2 blocks; split point $S_0$) and then through two identical branches, each with three stages (an MV2 block of stride 2 and a MobileViTv2 block with $L=2,4,3$) and a task-specific head. Dashed arrows show gradient flow: each loss ($\mathcal {L}_{\mathrm {Rec}}$, $\mathcal {L}_{\mathrm {PAD}}$) is computed on its own branch, and the shared stem receives both. MV2: MobileNetV2 inverted residual block}{figure.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Methodology}{6}{section.3}\protected@file@percent }
+\newlabel{sec:method}{{3}{6}{}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Overview}{6}{subsection.3.1}\protected@file@percent }
+\citation{mehta2022separable}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Shared stem}{7}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Recognition branch}{7}{subsection.3.3}\protected@file@percent }
+\citation{deng2019arcface}
+\citation{liu2016lsoftmax,wang2018cosface}
+\def\@LN@column{1}
+\newlabel{eq:cosine}{{1}{8}{}{equation.1}{}}
+\newlabel{eq:arcface}{{2}{8}{}{equation.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Presentation attack detection branch}{8}{subsection.3.4}\protected@file@percent }
+\def\@LN@column{1}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Backbone building blocks. (a) MV2 block: $1\times 1$ expansion, $3\times 3$ depthwise convolution and $1\times 1$ linear projection, with a shortcut when the stride is $1$ and the channels match. (b) MobileViTv2 block: local $3\times 3$ depthwise and $1\times 1$ convolutions, unfolding into $2\times 2$ patches, $L$ transformer blocks (separable self-attention, SSA, and feed-forward network, FFN), folding and a $1\times 1$ projection; unlike MobileViTv1, it has no skip connection or fusion block.}}{9}{figure.2}\protected@file@percent }
+\newlabel{fig:arch}{{2}{9}{Backbone building blocks. (a) MV2 block: $1\times 1$ expansion, $3\times 3$ depthwise convolution and $1\times 1$ linear projection, with a shortcut when the stride is $1$ and the channels match. (b) MobileViTv2 block: local $3\times 3$ depthwise and $1\times 1$ convolutions, unfolding into $2\times 2$ patches, $L$ transformer blocks (separable self-attention, SSA, and feed-forward network, FFN), folding and a $1\times 1$ projection; unlike MobileViTv1, it has no skip connection or fusion block}{figure.2}{}}
+\newlabel{eq:sigmoid}{{3}{9}{}{equation.3}{}}
+\newlabel{eq:bce}{{4}{9}{}{equation.4}{}}
+\citation{popli2021unified,grosz2023vitunified}
+\citation{popli2021unified}
+\citation{caruana1997mtl}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Label-decoupled joint training}{10}{subsection.3.5}\protected@file@percent }
+\newlabel{sec:joint}{{3.5}{10}{}{subsection.3.5}{}}
+\newlabel{eq:total}{{5}{10}{}{equation.5}{}}
+\citation{casiaageing}
+\citation{casiav5}
+\citation{fvc2000}
+\citation{fvc2002}
+\citation{fvc2004}
+\citation{neurotech}
+\citation{polyu}
+\citation{sd301}
+\citation{sd302}
+\citation{livdet2009}
+\citation{livdet2011}
+\citation{livdet2013}
+\citation{livdet2015}
+\citation{atvs}
+\def\@LN@column{1}
+\@writefile{loa}{\contentsline {algorithm}{\numberline {1}{\ignorespaces Label-decoupled joint training}}{11}{algorithm.1}\protected@file@percent }
+\newlabel{alg:train}{{1}{11}{}{algorithm.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Experiments}{11}{section.4}\protected@file@percent }
+\newlabel{sec:experiments}{{4}{11}{}{section.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Experimental setup}{11}{subsection.4.1}\protected@file@percent }
+\newlabel{sec:setup}{{4.1}{11}{}{subsection.4.1}{}}
+\@writefile{toc}{\contentsline {paragraph}{Datasets and preprocessing.}{11}{table.1}\protected@file@percent }
+\citation{bazen2001segmentation,thai2016segmentation}
+\citation{otsu1979threshold}
+\citation{bradley2007adaptive}
+\citation{serra1982morphology}
+\citation{das2015morphological}
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Datasets. Splits are identity-disjoint for the recognition corpora.}}{12}{table.1}\protected@file@percent }
+\newlabel{tab:datasets}{{1}{12}{Datasets. Splits are identity-disjoint for the recognition corpora}{table.1}{}}
+\citation{popli2021unified}
+\citation{grosz2023vitunified}
+\citation{grosz2024afrnet}
+\citation{rai2024mosfpad}
+\citation{cheniti2025dualmodel}
+\citation{engelsma2021deepprint}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {paragraph}{Compared methods.}{13}{table.1}\protected@file@percent }
+\citation{iso30107p3}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {paragraph}{Metrics.}{14}{table.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Implementation details.}{14}{table.1}\protected@file@percent }
+\citation{cheniti2025dualmodel}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}Results}{15}{subsection.4.2}\protected@file@percent }
+\newlabel{sec:results}{{4.2}{15}{}{subsection.4.2}{}}
+\@writefile{toc}{\contentsline {paragraph}{Verification and identification.}{15}{subsection.4.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Presentation attack detection.}{15}{table.2}\protected@file@percent }
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Verification (TAR at the stated FAR) and closed-set identification on the merged multi-sensor protocol ($1{,}467{,}501$ test pairs; identities disjoint from training). $\dagger $: our reimplementation, retrained under this protocol; AFR-Net is evaluated without test-time re-alignment. Bold: best; underline: second best. Units: \%.}}{16}{table.2}\protected@file@percent }
+\newlabel{tab:verif_ident}{{2}{16}{Verification (TAR at the stated FAR) and closed-set identification on the merged multi-sensor protocol ($1{,}467{,}501$ test pairs; identities disjoint from training). $\dagger $: our reimplementation, retrained under this protocol; AFR-Net is evaluated without test-time re-alignment. Bold: best; underline: second best. Units: \%}{table.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces PAD on the pooled test partitions at the ACER-minimizing operating point on the evaluated partition. $\dagger $: our reimplementation. Bold: best. Units: \%.}}{16}{table.3}\protected@file@percent }
+\newlabel{tab:pad}{{3}{16}{PAD on the pooled test partitions at the ACER-minimizing operating point on the evaluated partition. $\dagger $: our reimplementation. Bold: best. Units: \%}{table.3}{}}
+\newlabel{sec:complexity}{{4.2}{16}{}{table.3}{}}
+\@writefile{toc}{\contentsline {paragraph}{Computational cost and edge deployment.}{16}{table.3}\protected@file@percent }
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Complexity and latency on the NVIDIA Jetson Nano (TensorRT FP16, batch size 1; img/s is the reciprocal of latency). Min.-free: no minutiae extraction. $\dagger $: our reimplementation; $\ddagger $: timed as a proxy network. DualHeadMobileNet GFLOPs and latency depend on the number of minutiae patches.}}{17}{table.4}\protected@file@percent }
+\newlabel{tab:complexity}{{4}{17}{Complexity and latency on the NVIDIA Jetson Nano (TensorRT FP16, batch size 1; img/s is the reciprocal of latency). Min.-free: no minutiae extraction. $\dagger $: our reimplementation; $\ddagger $: timed as a proxy network. DualHeadMobileNet GFLOPs and latency depend on the number of minutiae patches}{table.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}Ablation studies}{17}{subsection.4.3}\protected@file@percent }
+\newlabel{sec:ablation}{{4.3}{17}{}{subsection.4.3}{}}
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Ablation of DualMobileViT{} on branch split position and numerical precision. $S_k$: branches separate after the $k$-th MobileViTv2 stage ($S_0$ shares only the convolutional stem, $S_3$ the whole backbone). Bold: best in the split block; underline: adopted setting. Precision rows compare FP32 with TensorRT FP16 for $S_0$.}}{18}{table.5}\protected@file@percent }
+\newlabel{tab:ablation}{{5}{18}{Ablation of \model {} on branch split position and numerical precision. $S_k$: branches separate after the $k$-th MobileViTv2 stage ($S_0$ shares only the convolutional stem, $S_3$ the whole backbone). Bold: best in the split block; underline: adopted setting. Precision rows compare FP32 with TensorRT FP16 for $S_0$}{table.5}{}}
+\newlabel{sec:split}{{4.3}{18}{}{subsection.4.3}{}}
+\@writefile{toc}{\contentsline {paragraph}{Branch split position.}{18}{subsection.4.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Numerical precision.}{18}{subsection.4.3}\protected@file@percent }
+\newlabel{sec:ablation_training}{{4.3}{18}{}{table.5}{}}
+\@writefile{toc}{\contentsline {paragraph}{Joint-training strategy and shared-backbone isolation.}{18}{table.5}\protected@file@percent }
+\def\@LN@column{1}
+\def\@LN@column{1}
+\newlabel{sec:per_dataset}{{4.3}{20}{}{table.6}{}}
+\@writefile{toc}{\contentsline {paragraph}{Dataset-level recognition and PAD breakdown.}{20}{table.6}\protected@file@percent }
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Controlled ablation of joint-training strategy and shared-backbone isolation on the reproducible public multi-sensor protocol (CASIA-free, no ATVS-FF, no Neurotechnology, no teacher; $368{,}891$ recognition test pairs across six datasets and $38{,}182$ LivDet test images across four editions). $\Delta $ denotes change in $\mathrm  {avg}(\mathrm  {ACER},\mathrm  {EER})$ relative to DualMobileViT{} (Exp~1). Bold: best unified model; underline: overall best. Units: \% except Params (M).}}{21}{table.6}\protected@file@percent }
+\newlabel{tab:ablation_training}{{6}{21}{Controlled ablation of joint-training strategy and shared-backbone isolation on the reproducible public multi-sensor protocol (CASIA-free, no ATVS-FF, no Neurotechnology, no teacher; $368{,}891$ recognition test pairs across six datasets and $38{,}182$ LivDet test images across four editions). $\Delta $ denotes change in $\mathrm {avg}(\mathrm {ACER},\mathrm {EER})$ relative to \model {} (Exp~1). Bold: best unified model; underline: overall best. Units: \% except Params (M)}{table.6}{}}
+\def\@LN@column{1}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Dataset-level recognition comparison under the controlled public multi-sensor protocol. FVC2000, FVC2002, and FVC2004 report unweighted macro-averages across their four equal-size sub-databases (Db1--Db4); Pooled evaluates all $368{,}891$ test pairs jointly. Bold: best among Exp~1--3 per metric and row. Units: \%.}}{22}{table.7}\protected@file@percent }
+\newlabel{tab:per_dataset_recog}{{7}{22}{Dataset-level recognition comparison under the controlled public multi-sensor protocol. FVC2000, FVC2002, and FVC2004 report unweighted macro-averages across their four equal-size sub-databases (Db1--Db4); Pooled evaluates all $368{,}891$ test pairs jointly. Bold: best among Exp~1--3 per metric and row. Units: \%}{table.7}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Dataset-level PAD comparison by LivDet edition on the official test partitions ($38{,}182$ images across $14$ sensors). Each yearly row reports the unweighted macro-average across its constituent sensors at per-sensor ACER-minimizing thresholds (official LivDet convention); Pooled applies a single global threshold across all $14$ sensors. Bold: best among Exp~1--3 per metric and row. Units: \%.}}{22}{table.8}\protected@file@percent }
+\newlabel{tab:per_dataset_pad}{{8}{22}{Dataset-level PAD comparison by LivDet edition on the official test partitions ($38{,}182$ images across $14$ sensors). Each yearly row reports the unweighted macro-average across its constituent sensors at per-sensor ACER-minimizing thresholds (official LivDet convention); Pooled applies a single global threshold across all $14$ sensors. Bold: best among Exp~1--3 per metric and row. Units: \%}{table.8}{}}
+\def\@LN@column{1}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Conclusions and future work}{23}{section.5}\protected@file@percent }
+\newlabel{sec:conclusion}{{5}{23}{}{section.5}{}}
+\bibdata{report}
+\bibcite{popli2021unified}{1}
+\bibcite{iso30107}{2}
+\bibcite{galbally2019intro}{3}
+\bibcite{grosz2023vitunified}{4}
+\bibcite{chugh2018spoofbuster}{5}
+\bibcite{mehta2022mobilevit}{6}
+\def\@LN@column{1}
+\bibcite{mehta2022separable}{7}
+\bibcite{cappelli2010mcc}{8}
+\bibcite{engelsma2021deepprint}{9}
+\bibcite{grosz2024afrnet}{10}
+\bibcite{qiu2025ifvit}{11}
+\bibcite{arslan2026minutiaefree}{12}
+\bibcite{pan2024dmd}{13}
+\bibcite{pan2025flare}{14}
+\def\@LN@column{1}
+\bibcite{parthasaradhi2005sweat}{15}
+\bibcite{espinoza2011pores}{16}
+\bibcite{gragnaniello2015lcpd}{17}
+\bibcite{ghiani2017texture}{18}
+\bibcite{nogueira2016cnn}{19}
+\bibcite{chugh2021generalization}{20}
+\bibcite{rai2024mosfpad}{21}
+\bibcite{cheniti2025dualmodel}{22}
+\def\@LN@column{1}
+\bibcite{orru2019livdet}{23}
+\bibcite{casula2021livdet}{24}
+\bibcite{sandler2018mobilenetv2}{25}
+\bibcite{deng2019arcface}{26}
+\bibcite{liu2016lsoftmax}{27}
+\bibcite{wang2018cosface}{28}
+\bibcite{caruana1997mtl}{29}
+\bibcite{casiaageing}{30}
+\def\@LN@column{1}
+\bibcite{casiav5}{31}
+\bibcite{fvc2000}{32}
+\bibcite{fvc2002}{33}
+\bibcite{fvc2004}{34}
+\bibcite{neurotech}{35}
+\bibcite{polyu}{36}
+\bibcite{sd301}{37}
+\bibcite{sd302}{38}
+\def\@LN@column{1}
+\bibcite{livdet2009}{39}
+\bibcite{livdet2011}{40}
+\bibcite{livdet2013}{41}
+\bibcite{livdet2015}{42}
+\bibcite{atvs}{43}
+\bibcite{bazen2001segmentation}{44}
+\bibcite{thai2016segmentation}{45}
+\bibcite{otsu1979threshold}{46}
+\bibcite{bradley2007adaptive}{47}
+\def\@LN@column{1}
+\bibcite{serra1982morphology}{48}
+\bibcite{das2015morphological}{49}
+\bibcite{iso30107p3}{50}
+\bibstyle{spiejour}
+\def\@LN@column{1}
+\gdef \@abspage@last{30}

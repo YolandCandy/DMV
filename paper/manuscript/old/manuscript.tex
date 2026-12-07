@@ -1,0 +1,1133 @@
+\documentclass[12pt]{spieman}  % 12 pt required by the supplied SPIE journal template
+
+\usepackage{amsmath,amsfonts,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{placeins}
+\usepackage{setspace}
+\usepackage{tocloft}
+\usepackage{lineno}
+
+% Manuscript-local placeholders retained from the source paper.
+\newcommand{\tbd}{\textcolor{red}{\textsc{tbd}}}
+\newcommand{\model}{DualMobileViT}
+\newcommand{\modelshort}{DMV}
+
+% The source manuscript references two figure PDFs that were not included with
+% the uploaded text. This wrapper uses the real figure when present and a
+% visible placeholder otherwise, so the migrated source remains compilable.
+\newcommand{\SafeIncludeGraphics}[2][]{%
+  \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
+    \fbox{\begin{minipage}[c][0.24\textheight][c]{0.92\linewidth}\centering
+      \textbf{Figure file not supplied}\par\smallskip
+      \ttfamily\detokenize{#2}
+    \end{minipage}}%
+  }%
+}
+
+\title{\model: a lightweight unified model for joint fingerprint recognition
+and presentation attack detection on edge devices}
+
+\author[a]{Vu Van An}
+\author[a]{Bui Manh Hung}
+\author[a,*]{Dang Tuan Linh}
+\affil[a]{School of Information and Communication Technology, Hanoi University of Science and Technology, 1 Dai Co Viet, Hai Ba Trung, Hanoi, Vietnam}
+
+\renewcommand{\cftdotsep}{\cftnodots}
+\cftpagenumbersoff{figure}
+\cftpagenumbersoff{table}
+\linenumbers
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A secure fingerprint system must both establish identity and determine whether the presented sample originates from a live finger. Deploying a separate recogniser and a separate presentation attack detector doubles memory, latency and energy, which is prohibitive on embedded readers, smart locks and mobile devices. Existing unified models address this by sharing a backbone, but each depends on a teacher network to supervise the recognition task, because no public corpus annotates identity and liveness for the same image. We propose \model{} (\modelshort{}), a compact multi-task network built on a
+MobileViTv2 backbone in which a shallow convolutional stem is shared and two task-specific branches are trained jointly. To remove the teacher dependency we introduce a label-decoupled joint training scheme in which every sample is routed only to the branch matching the label it carries, so that recognition corpora and presentation attack corpora with disjoint label spaces are consumed in a single training stage. We evaluate on nine contact fingerprint recognition datasets and five presentation attack datasets spanning multiple sensors and attack materials. \model{} reaches an equal error rate of $6.21\%$ and $\mathrm{TAR}@\mathrm{FAR}{=}0.001$ of $80.70\%$ for verification, rank-1 accuracy of $79.69\%$ for identification, and an average
+classification error rate of $3.53\%$ for attack detection, using $8.94$M parameters and $4.72$ GFLOPs. After TensorRT FP16 optimisation the model runs at $53.52$~ms per image ($22.96$~images/s) on an NVIDIA Jetson Nano with negligible accuracy loss. A split-point study shows that the benefit of sharing is task-dependent: verification and attack detection tolerate a deeper shared stem, whereas identification degrades as soon as more than the
+convolutional stem is shared.
+\end{abstract}
+
+% SPIE's supplied generic journal template requests 3-6 keywords.
+\keywords{fingerprint recognition, presentation attack detection, anti-spoofing,
+          multi-task learning, MobileViTv2, edge computing}
+
+% Corresponding-author contact line retained as a placeholder because no email
+% address was supplied in the source manuscript.
+{\noindent \footnotesize\textbf{*}Dang Tuan Linh, \linkable{\tbd}}
+
+\begin{spacing}{2}
+
+\section{Introduction}\label{sec:intro}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+A secure fingerprint authentication system usually covers two factors about a probe image: it corresponds to the claimed identity, and it is captured from a genuinely live finger, since a fabricated artifact (\cite{iso30107, galbally2019intro}) can reproduce the same ridge pattern. The foremost approach uses a recognition model and a presentation attack detection (PAD) network in series or in parallel, which roughly doubles the memory and computation the system requires. This limitation is difficult to justify on resource-constrained devices or platforms such as smartphones, smart locks and access control terminals, motivating unified architectures that perform both tasks within a single network (\cite{popli2021unified,grosz2023vitunified}).
+
+% Existing unified models, however, address this problem only partially. 
+Several methods operate on minutiae-centred patches (\cite{popli2021unified,chugh2018spoofbuster}), so accuracy depends on an intermediate minutiae detection stage, and inference must be repeated once per extracted minutia, offsetting the saving of a compact backbone. A more fundamental limitation is that no public dataset annotates both identity and liveness for the same image: recognition and PAD corpora cover disjoint identity spaces, and PAD corpora contain too few subjects to train a recognition head directly. Prior unified models therefore rely on a teacher network. One regresses its matching branch onto descriptors from an external matcher (\cite{popli2021unified}); the other distills the class embedding of a separately pretrained recognition model (\cite{grosz2023vitunified}). Both require multi-stage training, and the recognition accuracy of the unified model is bounded by that of its teacher. Efficiency is also rarely measured where the motivation for it lies: transformer-based unified backbones carry roughly $22$M parameters \cite{grosz2023vitunified}, and latency has been reported on server-class GPUs (\cite{grosz2023vitunified}) or mobile CPUs (\cite{popli2021unified}), leaving open how such models behave on the embedded accelerators used in practice.
+
+In this work, we propose \model{}, an end-to-end architecture built on MobileViTv2 (\cite{mehta2022mobilevit,mehta2022separable}), whose separable self-attention keeps compute linear in the number of tokens, avoiding the quadratic cost of standard self-attention.
+% \model{} consumes whole fingerprint images and requires neither minutiae extraction at the input nor an external matcher at inference. 
+We introduce a label-decoupled joint training scheme that routes each sample only to the branch its own annotation supports, so that recognition and PAD corpora built independently train both branches in a single stage.
+% Since the branch position determines how much convolutional and attentional processing the two tasks share, we further explicitly perform ablation study on this axis.
+We evaluate on nine fingerprint recognition datasets and five presentation attack datasets spanning multiple sensors and attack materials. 
+% Since neither competing unified method released source code, we reimplement both from their published descriptions and retrain them on our data, so that all systems are compared under an identical protocol.
+
+More specifically, our contributions are:
+\begin{enumerate}
+  \item We propose an unified, end-to-end architecture operating on whole fingerprint
+    images with neither a minutiae extractor at the input nor an external
+    minutiae matcher at inference, using $8.94$M parameters - about $40\%$
+    of the reimplemented ViT~Unified's parameter count.
+    
+  \item We introduce a label-decoupled joint training scheme that removes the dependence
+    on a teacher network required by prior unified fingerprint models
+    \cite{popli2021unified, grosz2023vitunified}, allowing recognition and
+    PAD corpora built independently to train both branches in a single
+    stage with no fabricated label.
+
+    \item We further perform analysis of recognition and PAD separate position within a hybrid convolutional-transformer backbone, reveal that the optimal split is task-dependent, with verification and attack detection tolerating a deeper shared stem while identification degrades once more than the convolutional stem is shared. 
+    % Deployed on edge hardware via TensorRT FP16 conversion, \model{} runs at $53.52$~ms per image on an NVIDIA Jetson Nano with negligible loss in recognition and PAD accuracy.
+\end{enumerate}
+
+
+\section{Related work}\label{sec:related}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Here we discuss prior work in fingerprint recognition, presentation attack detection, and unified models for both tasks.
+
+\subsection{Fingerprint recognition}
+
+Initial research into fingerprint recognition focused on minutiae-based matching. The Minutia Cylinder-Code (\cite{cappelli2010mcc}) represents each minutia by a cylindrical structure encoding its spatial and directional relationship to neighbouring minutiae, giving rotation- and translation-invariant comparison. Its accuracy, however, depends heavily on image quality and reliable minutiae extraction, and it degrades on noisy, distorted or small-area impressions.
+
+Deep learning has since shifted the field towards learned, fixed-length representations. DeepPrint (\cite{engelsma2021deepprint} was among the first to inject minutiae-guided domain knowledge into such an embedding for  large-scale identification. Several attention-based methods followed: AFR-Net (\cite{grosz2024afrnet}) combines convolutional and attention features with a re-alignment stage for ambiguous matches, and IFViT (\cite{qiu2025ifvit}) pairs a fixed-length ViT representation with dense correspondence estimation. Other work removes the minutiae stage altogether (\cite{arslan2026minutiaefree}), or pursues dense per-minutia descriptors instead: DMD \cite{pan2024dmd} builds a three-dimensional descriptor at each minutia, and FLARE \cite{pan2025flare} couples a dense descriptor with pose-based alignment and enhancement across rolled, plain, latent and contactless impressions. These methods are accurate, but they generally depend on large backbones or auxiliary alignment and enhancement modules, and the computational cost is one that embedded fingerprint devices cannot readily absorb.
+
+\subsection{Fingerprint presentation attack detection}
+Early PAD approaches were software-based, exploiting physiological cues that artificial materials reproduce poorly, such as the temporal dynamics of perspiration \cite{parthasaradhi2005sweat} and the spatial distribution of sweat pores \cite{espinoza2011pores}. These cues are sensitive to sensor resolution and acquisition conditions, and several methods require multiple captures, which limits their practicality. Hand-crafted texture descriptorsfollowed, including the Local Contrast Phase Descriptor \cite{gragnaniello2015lcpd} and operators such as BSIF, LPQ and LBP \cite{ghiani2017texture}. These require no change to the acquisition hardware and perform well under matched conditions, but their manually designed representations generalise poorly to unseen spoof materials and sensors.
+
+Most recent work has pivoted to convolutional networks. \cite{nogueira2016cnn} were among the first to learn spoof features directly from fingerprint images on the LivDet benchmarks. One influential scheme is Fingerprint Spoof Buster \cite{chugh2018spoofbuster}, which applies a CNN to minutiae-centred patches and aggregates the patch-level predictions into a single image-level decision. This raises accuracy, but at the cost of one network evaluation per extracted minutia - an overhead that is easy to overlook when a backbone is described only by its own parameter count. Chugh and Jain \cite{chugh2021generalization} later studied how well such detectors generalise to attack materials unseen during training. More recent work targets efficiency and capacity directly: MoSFPAD \cite{rai2024mosfpad} pairs a lightweight MobileNet feature extractor with a support vector classifier, while \cite{cheniti2025dualmodel} fuse pretrained VGG16 and ResNet50 features for higher capacity.
+
+\subsection{Unified recognition and PAD}
+
+Conventional systems keep recognition and PAD as separate modules, run
+either in series - with PAD gating recognition - or in parallel, with
+their outputs merged by score- or decision-level fusion. The LivDet 2019
+and 2021 competitions \cite{orru2019livdet,casula2021livdet} pushed towards
+a more integrated evaluation by requiring a combined decision, though most
+participating systems still relied on two independent engines under the
+hood.
+
+Popli et~al.~\cite{popli2021unified} proposed DualHeadMobileNet, the first model to
+perform PAD and matching simultaneously, sharing a MobileNetV2 stem between
+two task-specific heads and reporting roughly $50\%$ lower inference time
+and $40\%$ lower memory than two independent networks. However, no public
+dataset provides patch-level identity annotation, so the matching head is
+not trained on identity labels at all: it regresses onto descriptors from
+an external matcher acting as a teacher
+% , and the authors themselves notethis upper-bounds the matching accuracy their model can reach
+. The method
+also operates on minutiae-centred patches, so inference must be repeated
+once per minutia and accuracy stays tied to an intermediate detection
+stage.
+
+ViT~Unified \cite{grosz2023vitunified} instead shares a single ViT backbone
+across both tasks, using the global classification embedding for
+recognition and intermediate local patch embeddings for PAD, and reports an
+integrated matching accuracy of $98.87\%$ at approximately half the
+parameters and $58\%$ of the latency of a sequential dual-ViT system.
+Facing the same absence of jointly labeled data, however, it resorts to
+the same workaround: a separately pretrained recognition model supervises
+the unified model's class embeddings through a regression loss, so
+training is multi-stage and recognition quality is bounded by the teacher.
+Its evaluation is also confined to a single sensor, the CrossMatch subset
+of LivDet 2013 and 2015, so cross-sensor behaviour is left unaddressed.
+
+Hence, both unified models converge on the same fix for the same
+constraint: 
+% no corpus annotates identity and liveness together, so
+% recognition supervision must be imported from an external network. There
+% arises a need for a unified model that removes this dependency entirely. 
+We address this by decoupling supervision at the sample
+level, so that independently constructed public corpora train both
+branches directly, and we evaluate the result across multiple sensors and
+attack materials at approximately $40\%$ of the parameter count of
+ViT~Unified.
+
+
+\section{Methodology}\label{sec:method}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+Our approach to unified fingerprint recognition and presentation attack
+detection begins with a stem shared by both tasks. Two structurally
+identical MobileViTv2 branches then specialise on top of this shared
+representation, one for recognition and one for PAD, and are trained
+jointly with a label-decoupled objective that removes the need for a
+teacher network. The following sections detail each component of the
+architecture and the training scheme that ties them together.
+
+\subsection{Overview}
+
+% Figure~\ref{fig:systems} contrasts three organisations of a secure
+% fingerprint system: two independent networks run in
+% parallel; a fully shared stem terminating in two lightweight heads,
+% the organisation used by ViT~Unified \cite{grosz2023vitunified}; and (c)
+% the early-split organisation used by \model{}.
+
+\model{} has three components, shown in Figure~\ref{fig:systems}: a shared
+stem that extracts generic ridge structure, a recognition branch that
+produces a fixed-length identity embedding, and a PAD branch that produces
+a liveness score. Both branches receive the same stem output and are
+structurally identical, so the stem plus either branch is itself a
+complete MobileViTv2 network \cite{mehta2022separable} for that task. The
+model is therefore two MobileViTv2 networks whose initial layers have been
+merged, which makes the saving relative to a two-model system
+straightforward to quantify. All inputs are $224\times224$ images, and a
+single forward pass yields both outputs.
+
+\begin{figure}[!tp]
+\centering
+\SafeIncludeGraphics[width=1.0\linewidth]{fig/fig_dmv-fig1.drawio (1).pdf}
+\caption{The model pipeline comprises the following steps: preprocessing, a shared component, and two branches for two tasks. MV2 denotes the Inverted Residual block from MobileNetV2, and L represents the number of self-attention and FFN iterations within the block.}
+\label{fig:systems}
+\end{figure}
+
+\begin{figure}[!tp]
+\centering
+\SafeIncludeGraphics[width=1.0\linewidth]{fig/fig_dmv-fig2.drawio.pdf}
+\caption{a) The structure of the MobileNetV2 Inverted Residual Block. b) The structure of the MobileViTv2 block.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Shared stem}
+
+The stem begins with a $3\times3$ convolution of stride $2$, which
+extracts low-level structure - ridge edges, orientation, local contrast
+- while halving the spatial resolution and hence the cost of all later
+layers. It continues with MV2 inverted residual blocks
+\cite{sandler2018mobilenetv2}, some of stride $2$ to reduce resolution
+further and the rest refining the representation at constant resolution.
+
+The stem output is a reduced-resolution map of generic ridge structure,
+shared by both branches, and stops short of task-specific abstraction. How much of the network precedes the split is itself a design variable. We write $S_k$ for the configuration in which the branches
+separate after the $k$-th MobileViTv2 stage: $S_0$ shares only the
+convolutional stem, and $S_3$ shares the entire backbone, differing only
+in the output heads. \model{} uses $S_0$; Section~\ref{sec:split} reports
+the alternatives and why we chose it.
+
+\subsection{Recognition branch}
+
+The recognition branch maps the shared feature map to a fixed-length
+identity representation. It interleaves MV2 blocks, which reduce spatial
+resolution cheaply, with three MobileViTv2 stages of depth $L=2$, $L=4$
+and $L=3$, whose separable self-attention models long-range dependencies
+between regions of the impression at cost linear in the token count
+\cite{mehta2022separable}. The branch captures both local ridge detail and
+global spatial arrangement.
+
+The final feature map is globally pooled and linearly projected to an
+embedding $\mathbf{f}\in\mathbb{R}^{256}$. Two impressions are compared by
+cosine similarity,
+\begin{equation}
+\mathrm{sim}(\mathbf{f}_1,\mathbf{f}_2)=
+\frac{\mathbf{f}_1^{\top}\mathbf{f}_2}
+{\lVert\mathbf{f}_1\rVert_2\,\lVert\mathbf{f}_2\rVert_2}.
+\label{eq:cosine}
+\end{equation}
+For verification $\mathrm{sim}$ is thresholded; for identification the
+probe embedding is compared against the gallery, and the top-$k$
+identities are returned.
+
+During training the embedding is passed to an ArcFace classification
+layer \cite{deng2019arcface}, whose output dimension equals the number of
+training identities. ArcFace normalises both the class weights and the
+embedding, so the logit depends only on the angle $\theta_j$ between them,
+and applies an additive angular margin $m$ to the ground-truth class:
+\begin{equation}
+\mathcal{L}_{\mathrm{Rec}} = -\log
+\frac{e^{\,\gamma\cos(\theta_{y}+m)}}
+{e^{\,\gamma\cos(\theta_{y}+m)}+\sum_{j\neq y}e^{\,\gamma\cos\theta_{j}}},
+\label{eq:arcface}
+\end{equation}
+where $\gamma$ is a scale factor. The margin has a direct geometric
+reading on the hypersphere: the angle to the correct class must be
+smaller than the angle to any other class by at least $m$, which gives
+tighter intra-class and wider inter-class separation than plain softmax
+\cite{liu2016lsoftmax, wang2018cosface}. The objective was introduced for
+face recognition, but it is agnostic to modality: here it groups
+impressions of the same finger and separates impressions of different
+fingers. At inference the classification layer is discarded, and only
+$\mathbf{f}$ is kept.
+
+\subsection{Presentation attack detection branch}
+
+The PAD branch is structurally identical to the recognition branch - the
+same interleaving of MV2 and MobileViTv2 blocks with depths $L=2,4,3$ -
+and differs only in objective and output head. After global pooling, the
+pooled vector is passed to an MLP that produces a single logit $z$,
+converted to a probability by a sigmoid,
+\begin{equation}
+p=\sigma(z)=\frac{1}{1+e^{-z}},
+\label{eq:sigmoid}
+\end{equation}
+where $p$ is the probability that the sample is an attack presentation.
+Attacks are labelled $y_{\mathrm{PAD}}=1$ and bona fide samples
+$y_{\mathrm{PAD}}=0$, and the branch is trained with binary
+cross-entropy,
+\begin{equation}
+\mathcal{L}_{\mathrm{PAD}} = -\big[\,y_{\mathrm{PAD}}\log p
++(1-y_{\mathrm{PAD}})\log(1-p)\,\big].
+\label{eq:bce}
+\end{equation}
+The decision compares $p$ against an operating threshold
+$\tau_{\mathrm{PAD}}$, set to $0.5$ by default or tuned towards low APCER
+in security-critical deployments.
+
+The branch is not required to be identity-discriminative, so it is free
+to encode cues that recognition has no reason to preserve, such as
+material-specific surface texture and sensor-interaction artifacts. We
+treat this as motivation for separating the two objectives, not as an
+established property of the learned representation.
+
+\subsection{Label-decoupled joint training}\label{sec:joint}
+
+% No public corpus annotates both identity and liveness for the same image.
+% Recognition corpora supply identity labels and no attack labels; PAD
+% corpora supply attack labels and, typically, too few subjects for usable
+% identity supervision. Two obvious remedies do not work. \emph{Label
+% completion} - 
+We declare every recognition image bona fide and assigning
+each artifact the identity of the finger it imitates - inflates the bona
+fide class by roughly an order of magnitude, biases the detector towards
+acceptance, and forces the recognition branch to treat artifacts as
+legitimate enrollments. Both
+prior unified models \cite{popli2021unified,grosz2023vitunified}, avoids
+fabricated labels by regressing the unified model onto the output of a
+separately trained network, but it requires that network to exist
+beforehand, caps the unified model's achievable performance at that
+network's own accuracy, and makes training multi-stage.
+
+We instead take a third route. Each mini-batch is assembled from two
+sources: $\mathcal{B}_R$ drawn from the recognition corpus and
+$\mathcal{B}_P$ drawn from the PAD corpus, with $|\mathcal{B}_R|=B_R$ and
+$|\mathcal{B}_P|=B_P$. Every sample passes through the shared stem.
+Recognition samples then traverse only the recognition branch, and PAD
+samples only the PAD branch, so the two loss terms are evaluated over
+disjoint sample sets:
+\begin{equation}
+\mathcal{L}=
+\frac{\lambda_{\mathrm{Rec}}}{B_R}\!\!\sum_{i\in\mathcal{B}_R}\!\!
+\mathcal{L}_{\mathrm{Rec}}^{(i)}
++
+\frac{\lambda_{\mathrm{PAD}}}{B_P}\!\!\sum_{j\in\mathcal{B}_P}\!\!
+\mathcal{L}_{\mathrm{PAD}}^{(j)} .
+\label{eq:total}
+\end{equation}
+The contrast with prior joint training is precisely the index set:
+Popli et~al.~\cite{popli2021unified} sum both terms over every sample, which is only
+possible because a separately trained network manufactures a matching
+target for each one. In Equation~(\ref{eq:total}), each branch is
+optimized on exactly the labels each sample carries, while the shared
+stem accumulates gradient from both corpora within the same step - the
+mechanism by which the two tasks influence a common representation
+\cite{caruana1997mtl}. Without fabricated label nor class imbalance, and
+training completes in a single stage. Algorithm~\ref{alg:train} summarizes
+the procedure.
+
+\begin{algorithm}[t]
+\caption{Label-decoupled joint training}
+\label{alg:train}
+\begin{algorithmic}[1]
+\Require Recognition set $\mathcal{D}_R$; PAD set $\mathcal{D}_P$;
+batch sizes $B_R$, $B_P$;
+weights $\lambda_{\mathrm{Rec}},\lambda_{\mathrm{PAD}}$
+\For{each paired training step}
+  \State $(X_R,y_R)\sim\mathcal{D}_R$,\;
+         $(X_P,y_P)\sim\mathcal{D}_P$
+  \State $n_R\gets |X_R|$,\; $n_P\gets |X_P|$
+  \State $X\gets\operatorname{Concat}(X_R,X_P)$
+  \State $H\gets\operatorname{SharedStem}(X)$
+  \State $E\gets\operatorname{RecBranch}(H)$,\;
+         $z\gets\operatorname{PADBranch}(H)$
+  \State $\displaystyle
+    \mathcal{L}_{\mathrm{Rec}}\gets
+    \frac{1}{n_R}\sum_{i=1}^{n_R}
+    \ell_{\mathrm{ArcFace}}(E_i,y_{R,i};W)$
+  \State $\displaystyle
+    \mathcal{L}_{\mathrm{PAD}}\gets
+    \frac{1}{n_P}\sum_{j=1}^{n_P}
+    \ell_{\mathrm{BCELogits}}(z_{n_R+j},y_{P,j})$
+  \State $\mathcal{L}\gets
+    \lambda_{\mathrm{Rec}}\mathcal{L}_{\mathrm{Rec}}
+    +\lambda_{\mathrm{PAD}}\mathcal{L}_{\mathrm{PAD}}$
+  \State Update network parameters and $W$
+         by backpropagating $\mathcal{L}$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experiments}\label{sec:experiments}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Experimental setup}\label{sec:setup}
+
+\begin{table}[!tp]
+\caption{Datasets used in this study. Train, validation and test splits are
+disjoint in identity for the recognition corpora.}
+\label{tab:datasets}
+\centering
+\small
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llrrr}
+\toprule
+Task & Dataset & Bona fide & Attack & Total \\
+\midrule
+\multirow{10}{*}{Recognition}
+ & CASIA-Ageing \cite{casiaageing}     & 5{,}880 & - & 5{,}880 \\
+ & CASIA-FingerprintV5 \cite{casiav5}  & 20{,}000 & - & 20{,}000 \\
+ & FVC2000 \cite{fvc2000}              & 3{,}520 & - & 3{,}520 \\
+ & FVC2002 \cite{fvc2002}              & 3{,}520 & - & 3{,}520 \\
+ & FVC2004 \cite{fvc2004}              & 3{,}520 & - & 3{,}520 \\
+ & Neurotechnology \cite{neurotech}    & 928 & - & 928 \\
+ & PolyU \cite{polyu}                  & 2{,}976 & - & 2{,}976 \\
+ & NIST SD301a \cite{sd301}            & 2{,}926 & - & 2{,}926 \\
+ & NIST SD302 \cite{sd302}             & 27{,}072 & - & 27{,}072 \\
+\cmidrule(l){2-5}
+ & \textit{Subtotal}                   & 70{,}342 & - & 70{,}342 \\
+\midrule
+\multirow{6}{*}{PAD}
+ & LivDet 2009 \cite{livdet2009}       & 8{,}607 & 9{,}386 & 17{,}993 \\
+ & LivDet 2011 \cite{livdet2011}       & 7{,}974 & 8{,}082 & 16{,}056 \\
+ & LivDet 2013 \cite{livdet2013}       & 6{,}019 & 6{,}481 & 12{,}500 \\
+ & LivDet 2015 \cite{livdet2015}       & 9{,}001 & 10{,}421 & 19{,}422 \\
+ & ATVS-FakeFingerprint \cite{atvs}    & 1{,}584 & 1{,}584 & 3{,}168 \\
+\cmidrule(l){2-5}
+ & \textit{Subtotal}                   & 33{,}185 & 35{,}954 & 69{,}139 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Datasets and preprocessing.}
+Table~\ref{tab:datasets} lists the corpora used in this study. The nine recognition datasets, single and multi session plain impressions, FVC benchmarks, and NIST reference collections, giving $70{,}342$ images from sensors and acquisition protocols that differ across sources. With PolyU, we use only its contact-captured impressions
+% , so the merged corpus stays contact-only throughout. 
+Samples are grouped by finger, and fingers with fewer than three impressions are discarded. Splits are $60/20/20$ at the {identity} level, so no finger appears in more than one split and the evaluation is open-set. This gives $42{,}123$ training, $13{,}854$ validation and $14{,}365$ test images.
+ 
+For verification, we form pairs within the validation and test splits: for
+each finger, at most $32$ impressions are retained and all genuine pairs
+among them are enumerated; impostor pairs are formed by sampling one
+impression per finger and pairing it against a random impression of every
+other finger. This gives $1{,}388{,}008$ validation pairs ($71{,}755$
+genuine, $1{,}316{,}253$ impostor) and $1{,}467{,}501$ test pairs
+($75{,}555$ genuine, $1{,}391{,}946$ impostor). For identification we use a
+closed-set protocol: one impression per finger forms the gallery and the
+remainder form the probe set, giving $1{,}623$ gallery and $12{,}231$ probe
+images for validation, and $1{,}669$ gallery and $12{,}696$ probe images
+for test.
+ 
+The five PAD datasets in Table~\ref{tab:datasets} span several capture
+devices and attack materials, giving $69{,}139$ images in total. We keep
+the original LivDet test partitions intact for protocol compatibility;
+$20\%$ of each original training partition is held out for validation,
+split by subject or finger wherever identity information permits, and
+ATVS is assigned to training. This gives $22{,}326$ training, $8{,}631$
+validation and $38{,}182$ test images.
+ 
+% Every sample is preprocessed before entering the network, 
+Since the biometric content of a fingerprint image typically occupies only part of the frame and the remaining background carries no discriminative information. \model{} extracts the foreground before inference, a step corresponding to fingerprint segmentation \cite{bazen2001segmentation,thai2016segmentation}: the image is converted to grayscale, histogram-equalized, and Gaussian-blurred, and a preliminary foreground mask combines Otsu's global threshold \cite{otsu1979threshold} with an adaptive local threshold \cite{bradley2007adaptive},
+% - more stable than either , 
+since the global threshold is unreliable under uneven illumination and the local threshold is sensitive to noise. A Laplacian gradient mask emphasizes ridge texture, and the combined mask is cleaned by morphological closing, opening and dilation \cite{serra1982morphology} - bridging small gaps, removing isolated noise and slightly expanding the foreground - following established practice in fingerprint segmentation \cite{das2015morphological}.
+
+We take external contours from the cleaned mask, discard those with
+negligible area, and treat the largest remaining contour as the
+fingerprint region; its convex hull gives a contiguous cover that
+accommodates ridge segments fragmented by noise. Pixels inside the hull
+are kept from the original image and pixels outside are set to white, and
+the image is cropped to the hull's bounding rectangle with a small
+margin. If no acceptable foreground is found, or the detected region has
+an implausible aspect ratio, the original image passes through unmodified
+- a fallback that prevents erroneous crops on low-quality or
+complex-background samples. 
+% Since the network requires a fixed
+% $224\times224$ input and the cropped region is generally not square, we
+% pad the shorter side to white until the image is square before resizing,
+% so that scaling is isotropic and ridge orientation, spacing and minutia
+% geometry are not distorted \cite{maltoni2009handbook}. White is used
+% throughout for consistency with the masked background.
+% Figure~\ref{fig:preproc} illustrates the preprocess pipeline.
+ 
+During training only, we apply brightness and contrast jitter and
+small-angle rotations, filling regions vacated by rotation with white.
+Evaluation uses the deterministic pipeline.
+ 
+% \begin{figure}[!tp]
+% \centering
+% \includegraphics[width=\columnwidth]{fig/fig3.pdf}
+% \caption{Preprocessing pipeline: original image, threshold masks, Laplacian#W
+% mask, morphologically cleaned mask, convex hull, crop, aspect-preserving pad,
+% and final $224\times224$ input. The bottom row shows a fallback case in which
+% no acceptable foreground is detected and the original image is retained.}
+% \label{fig:preproc}
+% \end{figure}
+
+% \paragraph{Metrics.}
+% \textbf{Verification.} We report the equal error rate (EER), the operating
+% point at which the false acceptance rate equals the false rejection rate, and
+% the true acceptance rate at fixed false acceptance rates,
+% $\mathrm{TAR}@\mathrm{FAR} \in \{0.1, 0.01, 0.001\}$. EER characterises
+% separability without committing to an operating point; TAR at low FAR
+% characterises behaviour in the security-critical regime an access-control
+% deployment actually uses.
+% \textbf{Identification.} We report rank-$k$ accuracy for
+% $k \in \{1,5,10\}$: the fraction of probes whose true identity appears among
+% the $k$ highest-scoring gallery entries.
+% \textbf{PAD.} Following ISO/IEC 30107 \cite{iso30107} we report APCER (attack
+% presentations classified as bona fide), BPCER (bona fide presentations
+% classified as attacks), their mean ACER, and overall accuracy. APCER measures
+% the security failure and BPCER the usability failure; accuracy is reported for
+% comparability but is sensitive to class balance and is not interpreted alone.
+% \textbf{Cost.} We report parameter count, GFLOPs, and on-device latency and
+% throughput on the target edge platform.
+
+\paragraph{Implementation details.}
+Both branches are initialized from ImageNet-pretrained MobileViTv2 weights.
+ArcFace uses $m=0.5$ and $\gamma=32$, with the classification layer sized to
+the $4{,}916$ identities present in the training split. Both loss weights are
+set to $1$, treating the tasks as equally important. Because the recognition
+corpus is roughly twice the size of the PAD corpus, each step draws
+$B_R=256$ recognition samples and $B_P=128$ PAD samples. Optimization uses
+Adam with initial learning rate $10^{-4}$ and weight decay $10^{-4}$, cosine
+annealing to $10^{-5}$, a $10$-epoch warm-up and a $200$-epoch budget, with
+the checkpoint selected by validation performance; in our runs the best
+checkpoint occurred at epoch $59$. Training and evaluation are performed on a
+server with two NVIDIA GeForce RTX 3090 GPUs, and edge deployment uses an
+NVIDIA Jetson Nano Developer Kit. 
+% All reported results, including thesplit-point comparison in Table~\ref{tab:split}, come from a single training run per configuration; we discuss this as a limitation in Section~\ref{sec:conclusion}.
+
+
+\FloatBarrier
+\subsection{Results}\label{sec:results}
+
+We compare against three groups of methods: specialized recognition models
+(DeepPrint \cite{engelsma2021deepprint}, AFR-Net \cite{grosz2024afrnet}, DMD
+\cite{pan2024dmd}, and the commercial VeriFinger matcher as a COTS reference),
+specialized PAD models (MoSFPAD \cite{rai2024mosfpad}, DualModel
+\cite{cheniti2025dualmodel}), and the unified model ViT~Unified
+\cite{grosz2023vitunified}. Two internal references isolate the effect of
+multi-task training: a MobileViTv2 trained for recognition only and a
+MobileViTv2 trained for PAD only, together with the sequential system formed by
+running both.
+
+% Source code is not publicly available for several of these baselines, which we
+% therefore reimplemented from their published descriptions and retrained on our
+% data; these are marked $\dagger$ in all tables. In the case of AFR-Net the
+% test-time re-alignment wrapper was omitted, because its parameters are
+% dataset-specific and its cost is prohibitive on evaluation sets of the size
+% used here. Since re-alignment is a central component of that method, our
+% figures for it are a lower bound on its published behaviour and should not be
+% read as a reproduction of it. We accordingly make claims of the form
+% ``comparable accuracy at substantially lower cost'' throughout, and avoid
+% claims of outperformance against reimplemented baselines. For the same reason,
+% absolute error rates reported here are not comparable with numbers published on
+% the standard FVC or NIST protocols: our protocol merges nine corpora, is
+% identity-disjoint and is open-set across sensors, and is consequently harder.
+
+\paragraph{Verification and identification.}
+Table~\ref{tab:verif_ident} reports verification and identification
+performance. \model{} attains an EER of $6.21\%$ and, at the strictest
+operating point, $\mathrm{TAR}@\mathrm{FAR}{=}0.001$ of $80.70\%$. Relative to ViT~Unified, the closest unified competitor, this is an
+improvement of $1.14$ points of EER and $18.45$ points of
+$\mathrm{TAR}@\mathrm{FAR}{=}0.001$ at $40\%$ of the parameters. Relative to AFR-Net, \model{} is comparable in EER ($6.21\%$ versus
+$6.28\%$) and $2.61$ points higher at $\mathrm{FAR}{=}0.001$, using $18.9\%$
+of the parameters and $26.5\%$ of the GFLOPs.
+
+% DualHeadMobileNet~\citep{popli2021unified}
+% % , the earliest unified baseline and architecturally the closest precedent to \model{}, 
+% trails the field on both verification and identification (EER $16.26\%$, rank-1 $59.59\%$).
+% % This follows from how the reimplementation must be trained: lacking patch-level identity labels, i
+% % Its recognition branch regresses onto embeddings from an external matcher acting as a teacher, and in our reimplementation that role is filled by DeepPrint~\citep{engelsma2021deepprint}, itself the weakest recognition baseline in Table~\ref{tab:verif_ident} ($19.18\%$ EER). Its accuracy therefore reflects our DeepPrint reimplementation as much as the DualHeadMobileNet architecture itself. 
+% ViT~Unified~\citep{grosz2023vitunified}, published two years later and free of this particular dependency in our comparison, is the more informative unified baseline and the one our contributions are framed against throughout.
+
+On closed-set identification, \model{} reaches rank-1, rank-5 and rank-10
+accuracies of $79.69\%$, $91.07\%$ and $93.13\%$. The margin over ViT~Unified
+is largest at rank-1 ($+16.56$ points), and the margin over the reimplemented
+AFR-Net is $+4.66$ points at rank-1. Identification compares each probe against the entire gallery, which stresses
+the discriminative quality of the embedding more directly than a single-pair
+verification check. The joint-trained embedding holds up well under this
+stricter test.
+
+The single-task MobileViTv2 reference attains a marginally lower EER
+($6.15\%$) and a higher rank-1 accuracy ($81.18\%$) than \model{}: joint
+training trades approximately $1.5$ points of rank-1 accuracy for replacing
+two networks with one, which is the efficiency argument this paper makes.
+VeriFinger and DMD reach higher identification accuracy still, reflecting
+their maturity as dedicated matchers built under assumptions - large
+enrolment galleries, sensor-matched calibration - that our open-set,
+cross-sensor protocol does not provide; we treat them as an upper reference
+point for the task, separate from the unified-architecture comparisons this
+paper is built around.
+
+\begin{table}[!tp]
+\centering
+\small
+\caption{Verification and identification on the merged multi-sensor protocol
+($1{,}467{,}501$ test pairs, identity-disjoint, open-set). Baselines marked
+$\dagger$ are our reimplementations, retrained under this protocol.}
+\label{tab:verif_ident}
+\setlength{\tabcolsep}{5pt}
+\resizebox{1\textwidth}{!}{
+\begin{tabular}{lcccc ccc}
+\toprule
+& \multicolumn{4}{c}{\textbf{Verification}} & \multicolumn{3}{c}{\textbf{Identification}} \\
+\cmidrule(lr){2-5} \cmidrule(lr){6-8}
+\textbf{Method} & \textbf{EER}$\downarrow$ & \textbf{@0.1}$\uparrow$ & \textbf{@0.01}$\uparrow$ & \textbf{@0.001}$\uparrow$ & \textbf{Acc@1}$\uparrow$ & \textbf{Acc@5}$\uparrow$ & \textbf{Acc@10}$\uparrow$ \\
+\midrule
+VeriFinger (COTS)              & \textbf{6.08}  & 91.53 & 90.34 & 44.73 & \textbf{94.79} & \textbf{96.57} & \textbf{96.84} \\
+% DeepPrint$^{\dagger}$          & 19.18 & 34.43 & 22.21 & 12.90 & 34.96 & 45.80 & 50.53 \\
+DualHeadMobileNet$^\dagger$    & 16.26 & 64.71 & 58.08 & 34.39 & 59.59 & 65.18 & 67.51 \\
+DMD$^{\dagger}$                & 9.04  & 89.05 & 88.16 & 41.14 & 93.20 & 94.87 & 94.96 \\
+AFR-Net$^{\dagger}$ (no TTA)   & 6.28  & 94.60 & 89.24 & 78.09 & 75.03 & 89.72 & 92.60 \\
+MobileViTv2 (recognition only) & 6.15  & 81.02 & 59.74 & 36.49 & 81.18 & 92.02 & 93.72 \\
+ViT~Unified$^{\dagger}$        & 7.35  & 93.46 & 84.03 & 62.25 & 63.13 & 83.78 & 88.65 \\
+\textbf{\model{} (ours)}       & 6.21  & \textbf{94.71} & \textbf{89.81} & \textbf{80.70} & 79.69 & 91.07 & 93.13 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\paragraph{Presentation attack detection.}
+Table~\ref{tab:pad} reports PAD performance. \model{} attains an ACER of
+$3.53\%$ (APCER $3.39\%$, BPCER $3.66\%$) and accuracy of $96.48\%$. Against
+the reimplemented ViT~Unified, every PAD metric moves in \model{}'s favour:
+ACER falls from $5.52\%$ to $3.53\%$ and APCER from $7.16\%$ to $3.39\%$; as
+with the verification and identification comparisons above, this reflects our
+reimplementation of ViT~Unified and should be read against that
+reimplementation specifically.
+
+Compared with DualModel \cite{cheniti2025dualmodel}, a single-task detector
+built on VGG16 and ResNet50, \model{} attains an identical APCER of $3.39\%$
+but a higher ACER ($3.53\%$ versus $2.95\%$), the difference being driven
+entirely by BPCER. The relevant observation is that a unified model using
+$12.7\%$ of the parameters matches the specialised detector on the
+security-critical error rate while conceding on the usability-critical one, a
+trade-off that can be moved by adjusting $\tau_{\mathrm{PAD}}$.
+
+\begin{table}[tp]
+\caption{Presentation attack detection on the pooled test partitions.
+Baselines marked $\dagger$ are our reimplementations. Units: \%.}
+\label{tab:pad}
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Method  & ACER $\downarrow$ & APCER $\downarrow$ & BPCER $\downarrow$ & Acc $\uparrow$ \\
+\midrule
+MoSFPAD$^{\dagger}$         & 3.33 & 4.02 & 2.64 & 96.65 \\
+DualModel$^{\dagger}$       & \textbf{2.95} & 3.39 & \textbf{2.51} & \textbf{97.04} \\
+DualHeadMobileNet$^\dagger$ & 5.82 & 6.71 & 4.93 & 94.15 \\
+MobileViTv2 (PAD only)      & 3.00 & \textbf{3.23} & 2.77 & 97.00 \\
+ViT~Unified$^{\dagger}$     & 5.52 & 7.16 & 3.88 & 94.48 \\
+\textbf{\model{} (ours)}    & 3.53 & 3.39 & 3.66 & 96.48 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As on the recognition side, the single-task reference outperforms \model{}
+here: MobileViTv2 (PAD only) improves on every metric (ACER $3.00\%$ versus
+$3.53\%$; APCER $3.23\%$ versus $3.39\%$; BPCER $2.77\%$ versus $3.66\%$;
+accuracy $97.00\%$ versus $96.48\%$). Joint training therefore costs some
+accuracy on the PAD task as well as on recognition, in exchange for replacing
+two networks with one.
+
+\paragraph{Computational cost and edge deployment.}\label{sec:complexity}
+As show in Table~\ref{tab:complexity}, \model{}
+requires $8.94$M parameters and $4.72$ GFLOPs compare to ViT~Unified ($22.57$M,
+$8.48$ GFLOPs) this is a reduction of $60.4\%$ in parameters and $44.3\%$ in
+computation, and against a deployment of two specialised networks--AFR-Net
+for recognition and DualModel for PAD, totalling $117.79$M parameters and
+$56.80$ GFLOPs--the reduction is $92.4\%$ and $91.7\%$ respectively.
+
+% These figures mainly reflect the choice of backbone. The comparison that
+% isolates unification is against
+% two independent MobileViTv2 networks, one per task, which together require
+% $9.04$M parameters and $5.64$ GFLOPs. Measured this way, sharing the
+% convolutional stem saves $1.1\%$ of parameters but $16.3\%$ of computation.
+% The asymmetry is a direct consequence of where the split falls: early layers
+% operate at high spatial resolution and are therefore parameter-light and
+% compute-heavy, so a shared stem removes little storage and a substantial
+% number of multiply-accumulate operations. Latency on an embedded accelerator is governed by computation, which is the
+% figure that matters for the deployment argument and the quantity the
+% split-point study in Section~\ref{sec:split} trades against accuracy.
+
+\begin{table}[tp]
+\centering
+\small
+\caption{Model characteristics. The final block isolates the effect of weight
+sharing from the effect of the backbone. Baselines marked $\dagger$ are our
+reimplementations.}
+\label{tab:complexity}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccrr}
+\toprule
+\textbf{Method} & \textbf{Type} & \textbf{Min.-free} & \textbf{Params (M)} & \textbf{GFLOPs} \\
+\midrule
+VeriFinger (COTS)        & single  & -         & -    & -    \\
+% DeepPrint$^{\dagger}$    & single  & -         & 71.52 & 44.60 \\
+DMD$^{\dagger}$          & single  & -         & 44.64 & 7.55  \\
+AFR-Net$^{\dagger}$      & single  & \checkmark & 47.42 & 17.78 \\
+DualModel$^{\dagger}$    & single  & \checkmark & 70.37 & 39.02 \\
+\quad \textit{AFR-Net + DualModel} & sequential & - & 117.79 & 56.80 \\
+DualHeadMobileNet$^{\dagger}$& unified & - & 2.72 & 34.65 \\
+ViT~Unified$^{\dagger}$  & unified & \checkmark & 22.57 & 8.48  \\
+\midrule
+MobileViTv2 (recognition only) & single & \checkmark & 4.52 & 2.82 \\
+MobileViTv2 (PAD only)         & single & \checkmark & 4.52 & 2.82 \\
+\quad \textit{sequential pair} & sequential & \checkmark & 9.04 & 5.64 \\
+\textbf{\model{} (ours)}       & unified & \checkmark & \textbf{8.94} & \textbf{4.72} \\
+% \quad \textit{saving from sharing} & - & - & $1.1\%$ & $16.3\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:jetson} reports deployment on the Jetson Nano. After TensorRT
+optimisation in FP16, \model{} runs at $53.52$~ms per image and $22.96$
+images/s, against $79.04$~ms and $15.53$ images/s for ViT~Unified: a $32.3\%$
+latency reduction and a $47.8\%$ throughput increase on identical hardware.
+The unified model therefore satisfies an interactive latency budget on a
+device with no discrete GPU, which is the setting the efficiency argument of
+Section~\ref{sec:intro} appeals to. The cost of the numerical precision used
+to reach that budget is examined separately in Section~\ref{sec:ablation}.
+% We
+% benchmark \model{} and ViT~Unified on-device; the sequential dual-MobileViTv2
+% baseline is not deployed to the Jetson Nano in this study, so the $16.3\%$
+% computation saving reported in Section~\ref{sec:complexity} is a GFLOPs-based
+% estimate; we did not separately confirm it with a measured wall-clock
+% comparison against that specific baseline. On-device peak memory is likewise
+% not measured; the memory saving motivating unification in
+% Section~\ref{sec:intro} is argued from the halved parameter and computation
+% counts; on-device peak memory itself was not measured directly.
+
+% TODO(review): 53.52 ms/image implies ~18.7 img/s by simple reciprocal
+% (1000/53.52), not the 22.96 img/s below; same gap for ViT Unified (79.04 ms
+% implies ~12.65 img/s, not 15.53). Both rows are inflated by almost exactly
+% the same ~23% factor, which is consistent with throughput being measured
+% under pipelined/overlapped execution rather than strict 1/latency at batch
+% size 1 - but that should be stated explicitly if true, and the raw
+% benchmark logs should be checked before submission either way.
+\begin{table}[tp]
+\caption{Inference on NVIDIA Jetson Nano, batch size 1, TensorRT FP16.}
+\label{tab:jetson}
+\centering
+\small
+\begin{tabular}{lrr}
+\toprule
+Model & Latency (ms) $\downarrow$ & Throughput (img/s) $\uparrow$ \\
+\midrule
+ViT~Unified$^{\dagger}$ & 79.04 & 15.53 \\
+\textbf{\model{} (ours)} & \textbf{53.52} & \textbf{22.96} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\FloatBarrier
+\subsection{Ablation studies}\label{sec:ablation}
+
+We ablate the two design choices that are not dictated by the backbone: where
+the two branches separate, which determines what the tasks share and how much
+computation is saved, and the numerical precision at which the model is
+deployed, which determines whether the latency budget of
+Section~\ref{sec:results} is reached at an acceptable cost in accuracy.
+
+\paragraph{Branch split position.}\label{sec:split}
+The split position affects how much the tasks share and how much computation
+is saved, so it cannot be fixed by inspection. We vary branch-divergence
+depth, holding backbone, schedule, data and loss weights fixed.
+Table~\ref{tab:split} reports EER, rank-1 accuracy and ACER per configuration.
+
+The effect is task-dependent and non-monotonic. Extending the shared stem by
+one stage ($S_0\!\to\!S_1$) leaves the threshold-based metrics essentially
+unchanged (EER $6.21\%\to6.13\%$, ACER $3.53\%\to3.49\%$, within run-to-run
+noise), but identification drops sharply, from $79.69\%$ to $76.19\%$
+rank-1. $S_2$ worsens all three metrics (EER $6.73\%$, ACER $4.78\%$, rank-1
+$76.40\%$). Sharing the entire backbone ($S_3$) reverses the identification
+trend: rank-1 recovers to $80.16\%$, the best in the sweep, while ACER
+worsens further to $5.69\%$, the worst.
+
+PAD's monotonic preference for shallow sharing fits a task dominated by local
+cues--surface texture, sensor noise, ridge irregularity--available early
+and diluted by deeper sharing. Identification's U-shape is less clean: the
+intermediate splits ($S_1$, $S_2$) leave each branch a shallow,
+capacity-limited task-specific pathway, worse than either a fully dedicated
+one ($S_0$) or a fully shared, higher-capacity backbone ($S_3$).
+
+% TODO(review): the 77.65% TAR@FAR=0.001 figure for S1 quoted below is not
+% currently in Table~\ref{tab:split} (which only reports EER, Acc@1, ACER),
+% so a reader cannot verify it from any table in the paper. Either add a
+% TAR@0.001 column to Table~\ref{tab:split} (for S0, S1, S2 and S3) or
+% re-source this number before submission.
+We adopt $S_0$. Although $S_3$ attains marginally higher rank-1 accuracy
+($80.16\%$ vs.\ $79.69\%$), the PAD cost is disproportionate: ACER is
+$61.2\%$ relatively worse ($5.69\%$ vs.\ $3.53\%$). $S_0$ also wins at the
+strict false-acceptance rate that governs access control
+($\mathrm{TAR}@\mathrm{FAR}{=}0.001$ of $80.70\%$ against $77.65\%$ for
+$S_1$); $S_1$ remains preferable on EER and ACER for verification/liveness-first
+deployments. This agrees with Popli et~al.~\cite{popli2021unified} on identification,
+where maximal sharing is also best for them, but not on PAD, where full
+sharing is worst here.
+
+\begin{table}[tp]
+\caption{Split-point study. $S_k$ denotes separation after the $k$-th
+MobileViTv2 stage: $S_0$ shares only the convolutional stem and $S_3$ shares
+the entire backbone, differing only in the output heads.}
+\label{tab:split}
+\centering
+\small
+\begin{tabular}{llrrr}
+\toprule
+Config. & Separation after & EER $\downarrow$ & Acc@1 $\uparrow$ & ACER $\downarrow$ \\
+\midrule
+$S_0$ & MV2 stem (\textbf{\model{}}) & 6.21 & 79.69 & 3.53 \\
+$S_1$ & 1st MobileViTv2 stage        & \textbf{6.13} & 76.19 & \textbf{3.49} \\
+$S_2$ & 2nd MobileViTv2 stage        & 6.73 & 76.40 & 4.78 \\
+$S_3$ & Full backbone & 6.32 &      \textbf{80.16} & 5.69 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Quantisation.}
+Reaching an interactive latency budget on the Jetson Nano requires reduced
+precision, admissible only if the accuracy cost is negligible. This matters
+more for \model{} than for a single-task model: PAD compares a single logit
+against a threshold, so error must cross that margin to flip a decision,
+whereas the recognition branch's $256$-dimensional embedding is compared at
+false-acceptance rates as low as $10^{-3}$, where genuine and impostor scores
+sit close together and small perturbations are more likely to move a
+decision. We therefore report both tasks separately across FP32 and TensorRT
+FP16 on the Jetson Nano; INT8 calibration was not attempted.
+
+Table~\ref{tab:quant} reports both precisions. FP16 is $36.8\%$ faster and
+reaches $70.5\%$ higher throughput than FP32 on the same device, while
+accuracy is essentially unchanged: EER falls by $0.01$ points, $\mathrm{TAR}@
+\mathrm{FAR}{=}0.001$ falls by $0.01$ points, rank-1 falls by $0.07$ points,
+and ACER improves to $3.50\%$. These changes are far smaller than the
+split-point differences in Table~\ref{tab:split}; the small PAD-side gain
+looks like noise rather than a real precision benefit. The recognition
+branch, expected to be the more fragile of the two, is in fact the more
+stable: its strict-FAR operating point moves least. \model{} can therefore be
+deployed at FP16 without qualifying the claims of Section~\ref{sec:results},
+at a substantial speed gain.
+
+\begin{table}[tp]
+\caption{Performance and cost of \model{} on the Jetson Nano at each
+numerical precision, measured with TensorRT at batch size 1.}
+\label{tab:quant}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrrrrr}
+\toprule
+Precision & Latency (ms) $\downarrow$ & Throughput (img/s) $\uparrow$
+& EER $\downarrow$ & TAR@0.001 $\uparrow$ & Acc@1 $\uparrow$
+& ACER $\downarrow$ & PAD Acc $\uparrow$ \\
+\midrule
+FP32 & 84.71 & 13.47 & 6.21 & 80.70 & 79.69 & 3.53 & 96.48 \\
+FP16 & 53.52 & 22.96 & 6.20 & 80.69 & 79.62 & 3.50 & 96.51 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\FloatBarrier
+\section{Conclusions and future work}\label{sec:conclusion}
+
+We presented \model{}, an unified model cover both fingerprint
+recognition and presentation attack detection in one forward pass. Its
+principal contribution is a label-decoupled joint training scheme that removes
+the teacher network and extra training stage previously required to reconcile
+disjoint label spaces. Across nine recognition and five attack
+corpora, it reaches $6.21\%$ EER, $79.69\%$
+rank-1 accuracy and $3.53\%$ ACER with $8.94$M parameters, running at
+$53.52$~ms per image on a Jetson Nano under TensorRT FP16 without measurable
+loss. Against two independent networks of the same backbone,
+sharing the stem saves little storage but a sixth of the computation, so
+unification is better understood as a compute-side than a parameter-side
+economy. Three limitations bound these conclusions. The tasks are evaluated
+independently, so we do not establish how the joint system behaves when an
+artefact of an enrolled finger must be both detected and rejected. The
+protocol covers contact impressions of adequate quality, leaving robustness to
+unseen materials and sensors untested. And results come from single runs on a
+merged open-set protocol, so absolute error rates are not comparable with
+published intra-dataset figures. Each marks a direction for future work,
+alongside completing the split-point sweep and compressing below half
+precision.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% \section*{Acknowledgements}
+% TODO
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+
+% --------------------------------------------------------------------------
+% SPIE-specific end matter placeholders. Populate these before submission if
+% required by the selected SPIE journal.
+% --------------------------------------------------------------------------
+\subsection*{Disclosures}
+% TODO: Add the journal-required conflict-of-interest disclosure.
+
+\subsection*{Code, Data, and Materials Availability}
+% TODO: Add the journal-required code/data/materials availability statement.
+
+\subsection*{Acknowledgments}
+% TODO: Add funding, assistance, and any required disclosure of AI-assisted
+% language/grammar editing.
+
+%%%%% References %%%%%
+\begin{thebibliography}{99}
+
+\bibitem{arslan2026minutiaefree}
+Arslan, B. (2026) `Minutiae-free fingerprint recognition via vision
+transformers: an explainable approach', {\it Applied Sciences}, Vol.~16,
+No.~2, p.1009.
+
+\bibitem{bazen2001segmentation}
+Bazen, A.M. and Gerez, S.H. (2001) `Segmentation of fingerprint images',
+{\it Proc. ProRISC 2001}, Veldhoven, The Netherlands, pp.276-280.
+
+\bibitem{atvs}
+Biometrics and Data Pattern Analytics Laboratory (2012)
+{\it ATVS-FakeFingerprint Database (ATVS-FFp DB)}.
+
+\bibitem{casiaageing}
+Biometrics Ideal Test (2018) {\it CASIA Fingerprint Subject Ageing Version 1.0}.
+
+\bibitem{bradley2007adaptive}
+Bradley, D. and Roth, G. (2007) `Adaptive thresholding using the integral
+image', {\it Journal of Graphics Tools}, Vol.~12, No.~2, pp.13-21.
+
+\bibitem{cappelli2010mcc}
+Cappelli, R., Ferrara, M. and Maltoni, D. (2010) `Minutia cylinder-code: a new
+representation and matching technique for fingerprint recognition',
+{\it IEEE Trans. Pattern Analysis and Machine Intelligence}, Vol.~32, No.~12,
+pp.2128-2141.
+
+\bibitem{caruana1997mtl}
+Caruana, R. (1997) `Multitask learning', {\it Machine Learning}, Vol.~28,
+No.~1, pp.41-75.
+
+\bibitem{casula2021livdet}
+Casula, R. et~al. (2021) `LivDet 2021 fingerprint liveness detection
+competition - into the unknown', {\it Proc. IEEE IJCB}, pp.1-6.
+
+\bibitem{cheniti2025dualmodel}
+Cheniti, M., Akhtar, Z. and Chandaliya, P. (2025) `Dual-model synergy for
+fingerprint spoof detection using pre-trained VGG16 and ResNet50',
+{\it Journal of Imaging}, Vol.~11, No.~2, p.42.
+
+\bibitem{casiav5}
+Institute of Automation, Chinese Academy of Sciences (2010)
+{\it CASIA Fingerprint Image Database Version 5.0}.
+
+\bibitem{chugh2018spoofbuster}
+Chugh, T., Cao, K. and Jain, A.K. (2018) `Fingerprint spoof buster: use of
+minutiae-centered patches', {\it IEEE Trans. Information Forensics and
+Security}, Vol.~13, No.~9, pp.2190-2202.
+
+\bibitem{chugh2021generalization}
+Chugh, T. and Jain, A.K. (2021) `Fingerprint spoof detector generalization',
+{\it IEEE Trans. Information Forensics and Security}, Vol.~16, pp.42-55.
+
+\bibitem{das2015morphological}
+Das, D. and Mukhopadhyay, S. (2015) `Fingerprint image segmentation using
+block-based statistics and morphological filtering', {\it Arabian Journal for
+Science and Engineering}, Vol.~40, No.~11, pp.3161-3173.
+
+\bibitem{deng2019arcface}
+Deng, J., Guo, J., Xue, N. and Zafeiriou, S. (2019) `ArcFace: additive angular
+margin loss for deep face recognition', {\it Proc. IEEE/CVF CVPR},
+pp.4690-4699.
+
+\bibitem{engelsma2021deepprint}
+Engelsma, J.J., Cao, K. and Jain, A.K. (2021) `Learning a fixed-length
+fingerprint representation', {\it IEEE Trans. Pattern Analysis and Machine
+Intelligence}, Vol.~43, No.~6, pp.1981-1997.
+
+\bibitem{espinoza2011pores}
+Espinoza, M. and Champod, C. (2011) `Using the number of pores on fingerprint
+images to detect spoofing attacks', {\it Proc. Int. Conf. Hand-Based
+Biometrics}, pp.1-5.
+
+\bibitem{sd301}
+Fiumara, G. et~al. (2018) {\it NIST Special Database 301: Nail to Nail
+Fingerprint Challenge Dry Run}, NIST TN 2002.
+
+\bibitem{sd302}
+Fiumara, G.P. et~al. (2019) {\it NIST Special Database 302: Nail to Nail
+Fingerprint Challenge}, NIST TN 2007.
+
+\bibitem{galbally2019intro}
+Galbally, J., Fierrez, J. and Cappelli, R. (2019) `An introduction to
+fingerprint presentation attack detection', {\it Handbook of Biometric
+Anti-Spoofing}, Springer, pp.3-31.
+
+\bibitem{livdet2013}
+Ghiani, L. et~al. (2013) `LivDet 2013 fingerprint liveness detection
+competition 2013', {\it Proc. Int. Conf. Biometrics}, pp.1-6.
+
+\bibitem{ghiani2017texture}
+Ghiani, L., Hadid, A., Marcialis, G.L. and Roli, F. (2017) `Fingerprint
+liveness detection using local texture features', {\it IET Biometrics},
+Vol.~6, No.~3, pp.224-231.
+
+\bibitem{gragnaniello2015lcpd}
+Gragnaniello, D., Poggi, G., Sansone, C. and Verdoliva, L. (2015) `Local
+contrast phase descriptor for fingerprint liveness detection', {\it Pattern
+Recognition}, Vol.~48, No.~4, pp.1050-1058.
+
+\bibitem{grosz2023vitunified}
+Grosz, S.A., Wijewardena, K.P. and Jain, A.K. (2023) `ViT unified: joint
+fingerprint recognition and presentation attack detection', {\it Proc. IEEE
+IJCB}, pp.1-9.
+
+\bibitem{grosz2024afrnet}
+Grosz, S.A. and Jain, A.K. (2024) `AFR-Net: attention-driven fingerprint
+recognition network', {\it IEEE Trans. Biometrics, Behavior, and Identity
+Science}, Vol.~6, No.~1, pp.30-42.
+
+\bibitem{iso30107}
+International Organization for Standardization (2023) {\it ISO/IEC
+30107-1:2023 Information Technology - Biometric Presentation Attack Detection
+- Part 1: Framework}.
+
+\bibitem{polyu}
+Lin, C. and Kumar, A. (2018) `Matching contactless and contact-based
+conventional fingerprint images for biometrics identification', {\it IEEE
+Trans. Image Processing}, Vol.~27, No.~4, pp.2008-2021.
+
+\bibitem{liu2016lsoftmax}
+Liu, W., Wen, Y., Yu, Z. and Yang, M. (2016) `Large-margin softmax loss for
+convolutional neural networks', {\it Proc. ICML}, pp.507-516.
+
+\bibitem{fvc2000}
+Maio, D., Maltoni, D., Cappelli, R., Wayman, J.L. and Jain, A.K. (2002)
+`FVC2000: fingerprint verification competition', {\it IEEE Trans. Pattern
+Analysis and Machine Intelligence}, Vol.~24, No.~3, pp.402-412.
+
+\bibitem{fvc2002}
+Maio, D., Maltoni, D., Cappelli, R., Wayman, J.L. and Jain, A.K. (2002)
+`FVC2002: second fingerprint verification competition', {\it Proc. ICPR},
+Vol.~3, pp.811-814.
+
+\bibitem{fvc2004}
+Maio, D., Maltoni, D., Cappelli, R., Wayman, J.L. and Jain, A.K. (2004)
+`FVC2004: third fingerprint verification competition', {\it Biometric
+Authentication}, LNCS 3072, Springer, pp.1-7.
+
+\bibitem{neurotech}
+Makrushin, A., Mannam, V.S., Rao, B.N.M. and Dittmann, J. (2022) `Data-driven
+reconstruction of fingerprints from minutiae maps', {\it Proc. IEEE MMSP},
+pp.1-6.
+
+\bibitem{maltoni2009handbook}
+Maltoni, D., Maio, D., Jain, A.K. and Prabhakar, S. (2009) {\it Handbook of
+Fingerprint Recognition}, 2nd ed., Springer, London.
+
+\bibitem{livdet2009}
+Marcialis, G.L. et~al. (2009) `First international fingerprint liveness
+detection competition - LivDet 2009', {\it Image Analysis and Processing -
+ICIAP 2009}, LNCS 5716, Springer, pp.12-23.
+
+\bibitem{mehta2022mobilevit}
+Mehta, S. and Rastegari, M. (2022) `MobileViT: light-weight, general-purpose,
+and mobile-friendly vision transformer', {\it Proc. ICLR}.
+
+\bibitem{mehta2022separable}
+Mehta, S. and Rastegari, M. (2022) `Separable self-attention for mobile vision
+transformers', {\it arXiv preprint arXiv:2206.02680}.
+
+\bibitem{livdet2015}
+Mura, V. et~al. (2015) `LivDet 2015 fingerprint liveness detection competition
+2015', {\it Proc. IEEE BTAS}, pp.1-6.
+
+\bibitem{nogueira2016cnn}
+Nogueira, R.F., de Alencar Lotufo, R. and Campos Machado, R. (2016)
+`Fingerprint liveness detection using convolutional neural networks',
+{\it IEEE Trans. Information Forensics and Security}, Vol.~11, No.~6,
+pp.1206-1213.
+
+\bibitem{orru2019livdet}
+Orr\`{u}, G. et~al. (2019) `LivDet in action: fingerprint liveness detection
+competition 2019', {\it Proc. Int. Conf. Biometrics}, pp.1-6.
+
+\bibitem{otsu1979threshold}
+Otsu, N. (1979) `A threshold selection method from gray-level histograms',
+{\it IEEE Trans. Systems, Man, and Cybernetics}, Vol.~9, No.~1, pp.62-66.
+
+\bibitem{pan2024dmd}
+Pan, Z., Duan, Y., Guan, X., Feng, J. and Zhou, J. (2024) `Latent fingerprint
+matching via dense minutia descriptor', {\it Proc. IEEE IJCB}.
+
+\bibitem{pan2025flare}
+Pan, Z., Guan, X., Duan, Y., Feng, J. and Zhou, J. (2025) `Fixed-length dense
+fingerprint representation', {\it arXiv preprint arXiv:2505.03597}.
+
+\bibitem{parthasaradhi2005sweat}
+Parthasaradhi, S.T.V., Derakhshani, R., Hornak, L.A. and Schuckers, S.A.C.
+(2005) `Time-series detection of perspiration as a liveness test in
+fingerprint devices', {\it IEEE Trans. Systems, Man, and Cybernetics, Part C},
+Vol.~35, No.~3, pp.335-343.
+
+\bibitem{popli2021unified}
+Popli, A., Tandon, S., Engelsma, J.J., Onoe, N., Okubo, A. and Namboodiri, A.M.
+(2021) `A unified model for fingerprint authentication and presentation attack
+detection', {\it Proc. IEEE IJCB}, pp.1-8.
+
+\bibitem{qiu2025ifvit}
+Qiu, Y. et~al. (2025) `IFViT: interpretable fixed-length representation for
+fingerprint matching via vision transformer', {\it IEEE Trans. Information
+Forensics and Security}.
+
+\bibitem{rai2024mosfpad}
+Rai, A., Dey, S., Patidar, P. and Rai, P. (2024) `MoSFPAD: an end-to-end
+ensemble of MobileNet and support vector classifier for fingerprint
+presentation attack detection', {\it Computers \& Security}, Vol.~148,
+p.104069.
+
+\bibitem{sandler2018mobilenetv2}
+Sandler, M., Howard, A., Zhu, M., Zhmoginov, A. and Chen, L.-C. (2018)
+`MobileNetV2: inverted residuals and linear bottlenecks', {\it Proc. IEEE
+CVPR}, pp.4510-4520.
+
+\bibitem{serra1982morphology}
+Serra, J. (1982) {\it Image Analysis and Mathematical Morphology}, Academic
+Press.
+
+\bibitem{thai2016segmentation}
+Thai, D.H., Huckemann, S. and Gottschlich, C. (2016) `Filter design and
+performance evaluation for fingerprint image segmentation', {\it PLOS ONE},
+Vol.~11, No.~5, pp.1-31.
+
+\bibitem{wang2018cosface}
+Wang, H. et~al. (2018) `CosFace: large margin cosine loss for deep face
+recognition', {\it Proc . IEEE CVPR}, pp.5265-5274.
+
+\bibitem{livdet2011}
+Yambay, D., Ghiani, L., Denti, P., Marcialis, G.L., Roli, F. and Schuckers, S.
+(2012) `LivDet 2011 - fingerprint liveness detection competition 2011',
+{\it Proc. IAPR Int. Conf. Biometrics}, pp.208-215.
+
+\end{thebibliography}
+
+%%%%% Biographies of authors %%%%%
+
+\vspace{2ex}\noindent\textbf{Vu Van An} \tbd
+
+\vspace{1ex}\noindent\textbf{Bui Manh Hung} \tbd
+
+\vspace{1ex}\noindent\textbf{Dang Tuan Linh} \tbd
+
+\end{spacing}
+\end{document}

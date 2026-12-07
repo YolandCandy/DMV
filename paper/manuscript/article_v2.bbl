@@ -1,0 +1,154 @@
+\begin{thebibliography}{10}
+
+\bibitem{popli2021unified}
+Additya Popli, Saraansh Tandon, Joshua~J. Engelsma \ldots Anoop Namboodiri, ``A unified model for fingerprint authentication and presentation attack detection,'' in {\em 2021 IEEE International Joint Conference on Biometrics (IJCB)},  1--8  (2021).
+
+\bibitem{iso30107}
+{International Organization for Standardization}, ``{ISO/IEC} 30107-1:2023 information technology -- biometric presentation attack detection -- part 1: Framework.'' International Standard  (2023).
+
+\bibitem{galbally2019intro}
+Javier Galbally, Julian Fierrez, and Raffaele Cappelli, {\em An Introduction to Fingerprint Presentation Attack Detection}, 3--31.
+\newblock Springer  (2019).
+
+\bibitem{grosz2023vitunified}
+Steven~A. Grosz, Kanishka~P. Wijewardena, and Anil~K. Jain, ``{ViT} unified: Joint fingerprint recognition and presentation attack detection,'' in {\em 2023 IEEE International Joint Conference on Biometrics (IJCB)},  1--9  (2023).
+
+\bibitem{chugh2018spoofbuster}
+T.~Chugh, K.~Cao, and Anil~K. Jain, ``Fingerprint spoof buster: Use of minutiae-centered patches,'' {\em IEEE Transactions on Information Forensics and Security} {\bf 13}(9), 2190--2202  (2018).
+
+\bibitem{mehta2022mobilevit}
+Sachin Mehta and Mohammad Rastegari, ``{MobileViT}: Light-weight, general-purpose, and mobile-friendly vision transformer,'' in {\em International Conference on Learning Representations (ICLR)},   (2022).
+
+\bibitem{mehta2022separable}
+Sachin Mehta and Mohammad Rastegari, ``Separable self-attention for mobile vision transformers.'' arXiv preprint arXiv:2206.02680  (2022).
+
+\bibitem{cappelli2010mcc}
+Raffaele Cappelli, Matteo Ferrara, and Davide Maltoni, ``Minutia cylinder-code: A new representation and matching technique for fingerprint recognition,'' {\em IEEE Transactions on Pattern Analysis and Machine Intelligence} {\bf 32}(12), 2128--2141  (2010).
+
+\bibitem{engelsma2021deepprint}
+Joshua~J. Engelsma, Kai Cao, and Anil~K. Jain, ``Learning a fixed-length fingerprint representation,'' {\em IEEE Transactions on Pattern Analysis and Machine Intelligence} {\bf 43}(6), 1981--1997  (2021).
+
+\bibitem{grosz2024afrnet}
+Steven~A. Grosz and Anil~K. Jain, ``{AFR-Net}: Attention-driven fingerprint recognition network,'' {\em IEEE Transactions on Biometrics, Behavior, and Identity Science} {\bf 6}(1), 30--42  (2024).
+
+\bibitem{qiu2025ifvit}
+Yuhang Qiu, Honghui Chen, Xingbo Dong \ldots Zhe Jin, ``{IFViT}: Interpretable fixed-length representation for fingerprint matching via vision transformer,'' {\em IEEE Transactions on Information Forensics and Security} {\bf 20}, 559--573  (2025).
+
+\bibitem{arslan2026minutiaefree}
+Bilgehan Arslan, ``Minutiae-free fingerprint recognition via vision transformers: An explainable approach,'' {\em Applied Sciences} {\bf 16}(2), 1009  (2026).
+
+\bibitem{pan2024dmd}
+Zhiyu Pan, Yongjie Duan, Xiongjun Guan \ldots Jie Zhou, ``Latent fingerprint matching via dense minutia descriptor,'' in {\em 2024 IEEE International Joint Conference on Biometrics (IJCB)},  1--10  (2024).
+
+\bibitem{pan2025flare}
+Zhiyu Pan, Xiongjun Guan, Yongjie Duan \ldots Jie Zhou, ``Fixed-length dense fingerprint representation.'' arXiv preprint arXiv:2505.03597  (2025).
+
+\bibitem{parthasaradhi2005sweat}
+S.~T.~V. Parthasaradhi, Reza Derakhshani, Lawrence~A. Hornak \ldots Stephanie A.~C. Schuckers, ``Time-series detection of perspiration as a liveness test in fingerprint devices,'' {\em IEEE Transactions on Systems, Man, and Cybernetics, Part C (Applications and Reviews)} {\bf 35}(3), 335--343  (2005).
+
+\bibitem{espinoza2011pores}
+Mauricio Espinoza and Christophe Champod, ``Using the number of pores on fingerprint images to detect spoofing attacks,'' in {\em 2011 International Conference on Hand-Based Biometrics (ICHB)},  1--5  (2011).
+
+\bibitem{gragnaniello2015lcpd}
+Dario Gragnaniello, Giovanni Poggi, Carlo Sansone \ldots Luisa Verdoliva, ``Local contrast phase descriptor for fingerprint liveness detection,'' {\em Pattern Recognition} {\bf 48}(4), 1050--1058  (2015).
+
+\bibitem{ghiani2017texture}
+Luca Ghiani, Abdenour Hadid, Gian~Luca Marcialis \ldots Fabio Roli, ``Fingerprint liveness detection using local texture features,'' {\em IET Biometrics} {\bf 6}(3), 224--231  (2017).
+
+\bibitem{nogueira2016cnn}
+Rodrigo~Frassetto Nogueira, Roberto de~Alencar~Lotufo, and Rubens Campos~Machado, ``Fingerprint liveness detection using convolutional neural networks,'' {\em IEEE Transactions on Information Forensics and Security} {\bf 11}(6), 1206--1213  (2016).
+
+\bibitem{chugh2021generalization}
+T.~Chugh and Anil~K. Jain, ``Fingerprint spoof detector generalization,'' {\em IEEE Transactions on Information Forensics and Security} {\bf 16}, 42--55  (2021).
+
+\bibitem{rai2024mosfpad}
+A.~Rai, S.~Dey, P.~Patidar \ldots P.~Rai, ``{MoSFPAD}: An end-to-end ensemble of {MobileNet} and support vector classifier for fingerprint presentation attack detection,'' {\em Computers \& Security} {\bf 148}, 104069  (2025).
+
+\bibitem{cheniti2025dualmodel}
+M.~Cheniti, Z.~Akhtar, and P.~Chandaliya, ``Dual-model synergy for fingerprint spoof detection using pre-trained {VGG16} and {ResNet50},'' {\em Journal of Imaging} {\bf 11}(2), 42  (2025).
+
+\bibitem{orru2019livdet}
+Giulia Orru, Roberto Casula, P.~Tuveri \ldots Gian~Luca Marcialis, ``{LivDet} in action: Fingerprint liveness detection competition 2019,'' in {\em 2019 International Conference on Biometrics (ICB)},  1--6  (2019).
+
+\bibitem{casula2021livdet}
+Roberto Casula, Marco Micheletto, Giulia Orru \ldots Gian~Luca Marcialis, ``{LivDet} 2021 fingerprint liveness detection competition - into the unknown,'' in {\em 2021 International Joint Conference on Biometrics (IJCB)},  1--6  (2021).
+
+\bibitem{sandler2018mobilenetv2}
+Mark Sandler, Andrew Howard, Menglong Zhu \ldots Liang-Chieh Chen, ``{MobileNetV2}: Inverted residuals and linear bottlenecks,'' in {\em 2018 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},  4510--4520  (2018).
+
+\bibitem{deng2019arcface}
+Jiankang Deng, Jia Guo, Niannan Xue \ldots Stefanos Zafeiriou, ``{ArcFace}: Additive angular margin loss for deep face recognition,'' in {\em Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},  4690--4699  (2019).
+
+\bibitem{liu2016lsoftmax}
+Weiyang Liu, Yandong Wen, Zhiding Yu \ldots Meng Yang, ``Large-margin softmax loss for convolutional neural networks,'' in {\em Proceedings of the 33rd International Conference on Machine Learning},  {\em Proceedings of Machine Learning Research} {\bf 48}, 507--516  (2016).
+
+\bibitem{wang2018cosface}
+Hao Wang, Yitong Wang, Zheng Zhou \ldots Wei Liu, ``{CosFace}: Large margin cosine loss for deep face recognition,'' in {\em 2018 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},  5265--5274  (2018).
+
+\bibitem{caruana1997mtl}
+Rich Caruana, ``Multitask learning,'' {\em Machine Learning} {\bf 28}(1), 41--75  (1997).
+
+\bibitem{casiaageing}
+{Biometrics Ideal Test}, ``Casia fingerprint subject ageing version 1.0.'' Institute of Automation, Chinese Academy of Sciences.
+
+\bibitem{casiav5}
+{Institute of Automation, Chinese Academy of Sciences}, ``Casia fingerprint image database version 5.0.'' Biometrics Ideal Test.
+
+\bibitem{fvc2000}
+Dario Maio, Davide Maltoni, Raffaele Cappelli \ldots Anil~K. Jain, ``{FVC2000}: Fingerprint verification competition,'' {\em IEEE Transactions on Pattern Analysis and Machine Intelligence} {\bf 24}(3), 402--412  (2002).
+
+\bibitem{fvc2002}
+Dario Maio, Davide Maltoni, Raffaele Cappelli \ldots Anil~K. Jain, ``{FVC2002}: Second fingerprint verification competition,'' in {\em Proceedings of the 16th International Conference on Pattern Recognition (ICPR)},   {\bf 3}, 811--814  (2002).
+
+\bibitem{fvc2004}
+Dario Maio, Davide Maltoni, Raffaele Cappelli \ldots Anil~K. Jain, ``{FVC2004}: Third fingerprint verification competition,'' in {\em Biometric Authentication},  {\em Lecture Notes in Computer Science} {\bf 3072}, 1--7, Springer  (2004).
+
+\bibitem{neurotech}
+{Neurotechnology}, ``Sample fingerprint databases.'' Neurotechnology Downloads.
+
+\bibitem{polyu}
+Chenhao Lin and Ajay Kumar, ``Matching contactless and contact-based conventional fingerprint images for biometrics identification,'' {\em IEEE Transactions on Image Processing} {\bf 27}(4), 2008--2021  (2018).
+
+\bibitem{sd301}
+G.~Fiumara, P.~Flanagan, M.~Schwarz \ldots C.~Boehnen, ``{NIST} special database 301: Nail to nail fingerprint challenge dry run,'' Tech. Rep. NIST Technical Note 2002, National Institute of Standards and Technology  (2018).
+
+\bibitem{sd302}
+G.~P. Fiumara, P.~Flanagan, J.~Grantham \ldots C.~Boehnen, ``{NIST} special database 302: Nail to nail fingerprint challenge,'' Tech. Rep. NIST Technical Note 2007, National Institute of Standards and Technology  (2019).
+
+\bibitem{livdet2009}
+Gian~Luca Marcialis, Aaron Lewicke, Bozhao Tan \ldots Stephanie~A. Schuckers, ``First international fingerprint liveness detection competition -- {LivDet} 2009,'' in {\em Image Analysis and Processing -- ICIAP 2009},  {\em Lecture Notes in Computer Science} {\bf 5716}, 12--23, Springer  (2009).
+
+\bibitem{livdet2011}
+David Yambay, Luca Ghiani, Paolo Denti \ldots Stephanie Schuckers, ``{LivDet} 2011 -- fingerprint liveness detection competition 2011,'' in {\em 2012 International Conference on Biometrics (ICB)},  208--215  (2012).
+
+\bibitem{livdet2013}
+Luca Ghiani, David Yambay, Valerio Mura \ldots Stephanie Schuckers, ``{LivDet} 2013 fingerprint liveness detection competition 2013,'' in {\em 2013 International Conference on Biometrics (ICB)},  1--6  (2013).
+
+\bibitem{livdet2015}
+Valerio Mura, Luca Ghiani, Gian~Luca Marcialis \ldots Stephanie~A. Schuckers, ``{LivDet} 2015 fingerprint liveness detection competition 2015,'' in {\em 2015 IEEE 7th International Conference on Biometrics: Theory, Applications and Systems (BTAS)},  1--6  (2015).
+
+\bibitem{atvs}
+{BiDA Lab, Autonomous University of Madrid}, ``Atvs-fakefingerprint database (atvs-ffp db).'' Biometrics and Data Pattern Analytics Laboratory, Autonomous University of Madrid.
+
+\bibitem{bazen2001segmentation}
+Asker~M. Bazen and Sabih~H. Gerez, ``Segmentation of fingerprint images,'' in {\em Proceedings of ProRISC 2001},  276--280, (Veldhoven, The Netherlands)  (2001).
+
+\bibitem{thai2016segmentation}
+Dinh-Hieu Thai, Stephan Huckemann, and Carsten Gottschlich, ``Filter design and performance evaluation for fingerprint image segmentation,'' {\em PLOS ONE} {\bf 11}(5), e0154160  (2016).
+
+\bibitem{otsu1979threshold}
+Nobuyuki Otsu, ``A threshold selection method from gray-level histograms,'' {\em IEEE Transactions on Systems, Man, and Cybernetics} {\bf 9}(1), 62--66  (1979).
+
+\bibitem{bradley2007adaptive}
+D.~Bradley and G.~Roth, ``Adaptive thresholding using the integral image,'' {\em Journal of Graphics Tools} {\bf 12}(2), 13--21  (2007).
+
+\bibitem{serra1982morphology}
+Jean Serra, {\em Image Analysis and Mathematical Morphology}, Academic Press  (1982).
+
+\bibitem{das2015morphological}
+Debashis Das and Susanta Mukhopadhyay, ``Fingerprint image segmentation using block-based statistics and morphological filtering,'' {\em Arabian Journal for Science and Engineering} {\bf 40}(11), 3161--3171  (2015).
+
+\bibitem{iso30107p3}
+{International Organization for Standardization}, ``{ISO/IEC} 30107-3:2023 information technology -- biometric presentation attack detection -- part 3: Testing and reporting.'' International Standard  (2023).
+
+\end{thebibliography}
